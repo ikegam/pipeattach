@@ -2,7 +2,7 @@
 
 Attach a serial modem to Linux as an ordinary network interface. No root, no daemon code, no new protocol.
 
-![A stack, from top to bottom: applications, Linux TCP/IP, pipeattach with lora0, tncattach's KISS framing and the adjustments for each modem, and the serial modem](doc/overview.svg)
+![A stack, from top to bottom: applications, TCP, UDP, ICMP and raw IP over IP in Linux, pipeattach with lora0, tncattach's KISS framing and the adjustments for each modem, and the serial modem](doc/overview.svg)
 
 pipeattach connects proven parts and adds only the slack needed where they don't quite fit. Only the red part is new.
 

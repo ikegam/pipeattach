@@ -13,12 +13,23 @@ grid-gap: 0
 apps: {
   class: row
   n: Applications {class: name}
-  b: "ping, ssh, CoAP" {class: box; style.fill: "#e8f1fb"}
+  ssh: "ssh" {class: box; width: 230; style.fill: "#e8f1fb"}
+  coap: "CoAP" {class: box; width: 230; style.fill: "#e8f1fb"}
+  ping: "ping" {class: box; width: 250; style.fill: "#e8f1fb"}
 }
 linux: {
   class: row
-  n: Linux {class: name}
-  b: "TCP/IP" {class: box; style.fill: "#e9f6ec"}
+  n: Linux {class: name; height: 140}
+  body: {
+    class: col
+    l4: {
+      class: row
+      tcp: "TCP" {class: box; width: 230; style.fill: "#e9f6ec"}
+      udp: "UDP" {class: box; width: 230; style.fill: "#e9f6ec"}
+      raw: "ICMP, raw IP" {class: box; width: 250; style.fill: "#e9f6ec"}
+    }
+    ip: "IP" {class: box; style.fill: "#e9f6ec"}
+  }
 }
 pipeattach: {
   class: row
