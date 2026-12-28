@@ -40,6 +40,9 @@ const TO_ALL: u16 = 0xffff;
 const ANSWER_MS: u64 = 2400;
 /// Between the end of a received packet and the next write.
 const PAUSE_MS: u64 = 50;
+/// Besides its own time in the air, how long TCP has to wait with a packet
+/// before it may send it again.
+const REPEAT_MS: u64 = 1300;
 const IPV4: [u8; 4] = [0, 0, 8, 0];
 const IPV6: [u8; 4] = [0, 0, 0x86, 0xdd];
 
@@ -93,8 +96,7 @@ impl E220 {
             answered: false,
             interface: None,
             shaper: Shaper::new(seed),
-            // Three of the longest packets.
-            repeats: ip::Repeats::new(3 * (airtime_ms(MAX) + 200)),
+            repeats: Default::default(),
             four: Assembler::default(),
             six: Default::default(),
             id: seed,
@@ -303,7 +305,9 @@ impl Modem for E220 {
             let short = self.net().and_then(|net| short::shorten(frame, net)).filter(|s| s.len() <= MAX);
             return self.put(write(TO_ALL, short.as_deref().unwrap_or(&kiss), if to_all { 0 } else { ANSWER_MS }));
         };
-        if self.repeats.check(now, &packet) {
+        // Longer than a normal answer takes, but a short packet that got lost,
+        // such as the first of a connection, must be able to go out again soon.
+        if self.repeats.check(now, airtime_ms(packet.len()) + REPEAT_MS, &packet) {
             return;
         }
         if let Some(action) = self.shaper.outgoing(now, to, packet) {
@@ -327,6 +331,7 @@ impl Modem for E220 {
         }
         if let Some(out) = self.out.pop_front() {
             self.begun = out.more;
+            self.repeats.written(now);
             return Some(out.write);
         }
         let (to, seq) = self.shaper.ping()?;
@@ -466,6 +471,28 @@ mod tests {
         data[6] = 1;
         let ip = sixlowpan::build(sixlowpan::UDP, sixlowpan::address(1), sixlowpan::address(2), &data).unwrap();
         [&IPV6[..], &ip].concat()
+    }
+
+    /// It may have to wait for the answer to an earlier packet first.
+    #[test]
+    fn a_tcp_packet_is_early_from_when_it_was_written() {
+        let (mut m, mut other) = (station(1, None), station(2, None));
+        let mut tcp = [0; 20];
+        (tcp[3], tcp[12], tcp[13]) = (22, 0x50, 2);
+        let frame = [&IPV4[..], &ip::build(6, [10, 220, 0, 1], [10, 220, 0, 2], &tcp).unwrap()].concat();
+        // Asks what the other one understands, and sends it then.
+        m.send(0, &frame, vec![1]);
+        assert_eq!(pass(0, &mut m, &mut other), Some(ping::LEN));
+        assert_eq!(pass(0, &mut other, &mut m), Some(ping::LEN));
+        assert!(m.next(2400).is_some());
+        let mut goes = |queued, written| {
+            m.send(queued, &frame, vec![1]);
+            m.next(written).is_some()
+        };
+        assert!(!goes(2400, 2400) && !goes(4000, 4000));
+        assert!(goes(4400, 6800));
+        assert!(!goes(6800, 6800) && !goes(8400, 8400));
+        assert!(goes(8800, 8800));
     }
 
     #[test]

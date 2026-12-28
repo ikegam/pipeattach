@@ -209,34 +209,42 @@ pub fn allowed(packet: &[u8], open: &[u16], incoming: bool) -> bool {
 /// Finds TCP packets the computer sends again too early: it expects an answer
 /// within a second, and the radio takes longer. Sent anyway, they would run
 /// into that answer.
+#[derive(Default)]
 pub struct Repeats {
-    window_ms: u64,
-    /// Ports, sequence and acknowledgement number, flags, length; and when.
+    /// Ports, sequence and acknowledgement number, flags, length; and until when.
     recent: Vec<([u8; 12], u8, usize, u64)>,
+    /// What the newest needs, until it is written.
+    unwritten: Option<u64>,
 }
 
 impl Repeats {
-    pub fn new(window_ms: u64) -> Self {
-        Self { window_ms, recent: Vec::new() }
-    }
-
-    /// Whether the same was sent within the window. If not, notes this one.
-    pub fn check(&mut self, now_ms: u64, packet: &[u8]) -> bool {
+    /// Whether the same was sent, and the time it needs isn't over. If not,
+    /// notes this one, which needs `needs_ms`.
+    pub fn check(&mut self, now_ms: u64, needs_ms: u64, packet: &[u8]) -> bool {
         let Some((TCP, data)) = content(packet) else { return false };
         let (Some(&key), Some(&flags)) = (data.first_chunk::<12>(), data.get(13)) else { return false };
         // Only an acknowledgement: if it got lost, the next one is needed.
         if data.len() == (data[12] >> 4) as usize * 4 && flags & 7 == 0 {
             return false;
         }
-        self.recent.retain(|r| now_ms < r.3 + self.window_ms);
+        self.recent.retain(|r| now_ms < r.3);
         let known = self.recent.iter().any(|r| (r.0, r.1, r.2) == (key, flags, packet.len()));
         if !known {
             if self.recent.len() >= MAX_RECENT {
                 self.recent.remove(0);
             }
-            self.recent.push((key, flags, packet.len(), now_ms));
+            self.recent.push((key, flags, packet.len(), now_ms + needs_ms));
+            self.unwritten = Some(needs_ms);
         }
         known
+    }
+
+    /// The newest goes to the modem only now: it may have waited for the
+    /// answer to another one.
+    pub fn written(&mut self, now_ms: u64) {
+        if let (Some(needs), Some(newest)) = (self.unwritten.take(), self.recent.last_mut()) {
+            newest.3 = now_ms + needs;
+        }
     }
 }
 
@@ -249,7 +257,7 @@ pub(crate) fn checksum(parts: &[&[u8]]) -> u16 {
     !((sum & 0xFFFF) + (sum >> 16)) as u16
 }
 
-fn build(protocol: u8, source: [u8; 4], destination: [u8; 4], data: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn build(protocol: u8, source: [u8; 4], destination: [u8; 4], data: &[u8]) -> Option<Vec<u8>> {
     let total = u16::try_from(20 + data.len()).ok().filter(|&n| n as usize <= MAX_PACKET)?;
     let [hi, lo] = total.to_be_bytes();
     // Not to be fragmented, 64 hops.
@@ -446,6 +454,14 @@ mod tests {
         assert_eq!(datagram(&build(TCP, A, B, &[0; 20]).unwrap()), None);
     }
 
+    /// Linux sends the first packet of a connection again after 1, 2, 3 and
+    /// 4 s. The answer needs 1.2 s, so only the first of these is too early.
+    #[test]
+    fn a_lost_beginning_goes_out_again_after_2_s() {
+        let needs = super::super::airtime_ms(60) + super::super::REPEAT_MS;
+        assert!((1500..2000).contains(&needs), "{needs}");
+    }
+
     #[test]
     fn early_tcp_repeats_are_found() {
         let tcp = |sequence: u8, time: u8| {
@@ -453,15 +469,15 @@ mod tests {
             d.extend([0, 0, 0, 0, 0, 0, time]);
             ip(TCP, 1, [10, 220, 0, 2], &d)
         };
-        let mut r = Repeats::new(4000);
-        assert!(!r.check(0, &tcp(1, 1)));
+        let mut r = Repeats::default();
+        assert!(!r.check(0, 4000, &tcp(1, 1)));
         // Same but for the time stamp.
-        assert!(r.check(1000, &tcp(1, 2)));
-        assert!(!r.check(1000, &tcp(2, 2)));
-        assert!(!r.check(4000, &tcp(1, 3)));
-        assert!(r.check(5000, &tcp(1, 4)));
+        assert!(r.check(1000, 4000, &tcp(1, 2)));
+        assert!(!r.check(1000, 4000, &tcp(2, 2)));
+        assert!(!r.check(4000, 4000, &tcp(1, 3)));
+        assert!(r.check(5000, 4000, &tcp(1, 4)));
         // UDP may repeat itself on purpose.
-        assert!(!r.check(0, &udp(1, 2, 5000, 5000)) && !r.check(1, &udp(1, 2, 5000, 5000)));
+        assert!(!r.check(0, 4000, &udp(1, 2, 5000, 5000)) && !r.check(1, 4000, &udp(1, 2, 5000, 5000)));
     }
 
     #[test]

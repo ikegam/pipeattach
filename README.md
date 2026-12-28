@@ -15,7 +15,7 @@ The same source files are meant to serve Linux and firmware, without a fork or a
 
 The same library also runs in a browser, as WebAssembly: the [web app](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem from a phone with it. A page has no IP stack for this, so the app brings a small one, for UDP and ping only.
 
-**88% of the Linux program's code also goes into firmware and the web app as it is**: 1819 of 2075 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which the others bring their own code.
+**88% of the Linux program's code also goes into firmware and the web app as it is**: 1825 of 2081 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which the others bring their own code.
 
 ## Supported modems
 
@@ -110,6 +110,7 @@ Each of these was seen on the E220 before anything was added.
 | IP and UDP headers and the KISS frame made a 13-byte message 48 bytes long | Between two addresses of one /24, what the other side can work out is left out: 22 bytes, and 0.36 s on air instead of 0.50 s (calculated). See [`short.rs`](src/modem/e220/short.rs) |
 | mDNS kept the channel busy | Multicast is dropped |
 | The signal strength byte was taken for an answer, so two packets ran together | Packets are read by their size |
+| When the first packet of a TCP connection got lost, dropping early resends made connecting take 6.3 s | What counts as early depends on the packet's length, and counts from when it was written: 3.5 s |
 | With `BindsTo=` on the device, the service stayed stuck after the modem was unplugged and plugged in again | `ExecCondition=` ends it quietly without a device, and the device starts it |
 
 Measured with two E220 in one room, SF9/125 kHz:
