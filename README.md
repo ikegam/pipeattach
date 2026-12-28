@@ -52,10 +52,6 @@ Your user needs access to the serial port, which on many systems means being in 
 | `e220` | Ebyte E220-900T22S(JP) with fixed addressing, SF9/125 kHz, channel 0. Sends to everyone |
 
 `--ipv6` also passes IPv6.
-| `--wait MS` | After a write, write nothing more until an answer comes or this time has passed. For modems that lose packets when written to at the wrong moment |
-| `--ipv6` | Also pass IPv6 |
-
-For an E220 at SF9/125 kHz: `--prefix ffff00 --wait 2400`.
 
 Multicast is always dropped: mDNS alone can fill a 1 kbps link.
 
