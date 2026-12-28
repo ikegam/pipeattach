@@ -112,7 +112,7 @@ Measured with two E220 in one room, SF9/125 kHz:
 
 | | `ping` (56 bytes) | 600 bytes over TCP |
 |---|---|---|
-| No adjustments, IPv4 | 1.67 s | 53.5 s, of it 984 bytes resent |
+| No adjustments, IPv4 | 1.67 s | 53.5 s, with 984 bytes resent |
 | Only waiting and dropping multicast, IPv4 | | 35.8 s, 39.0 s |
 | Present version, IPv4 | 0.86 s | 9.9 s, 10.9 s |
 | Present version, IPv6 | 0.87 s | 9.4 s, 13.8 s |
