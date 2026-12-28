@@ -2,7 +2,7 @@
 
 Attach a serial radio modem to Linux as an ordinary network interface. No root, no daemon code, no new protocol.
 
-![Linux sends IP to lora0, the interface that pipeattach attaches to; pipeattach adjusts it to the modem and, with tncattach's code, passes it to a serial radio modem over USB](doc/overview.svg)
+![A stack, from top to bottom: applications, Linux TCP/IP, pipeattach with lora0, tncattach's KISS framing and the adjustments for each modem, and the radio modem on a serial port](doc/overview.svg)
 
 pipeattach connects proven parts and adds only the slack needed where they don't quite fit. Only the red part is new.
 

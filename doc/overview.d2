@@ -1,28 +1,41 @@
-# d2 --layout elk --theme 0 --dark-theme 200 --pad 16 doc/overview.d2 doc/overview.svg
-direction: right
+# d2 --pad 4 doc/overview.d2 doc/overview.svg
+# Boxes on top of each other: what touches talks to each other. The widths
+# have to add up to 900 in each row. The colors suit light and dark pages.
+style.fill: transparent
 classes: {
-  box: {width: 230; height: 60; style: {border-radius: 4; font-size: 18}}
-  slack: {width: 230; height: 60; style: {fill: "#c8371e"; stroke: "#c8371e"; font-color: "#ffffff"; border-radius: 4; font-size: 20}}
+  row: {label: ""; grid-rows: 1; grid-gap: 0; style: {stroke-width: 0; fill: transparent}}
+  col: {label: ""; grid-columns: 1; grid-gap: 0; style: {stroke-width: 0; fill: transparent}}
+  name: {width: 190; height: 70; style: {fill: "#444444"; font-color: "#ffffff"; stroke: "#222222"; font-size: 24}}
+  box: {width: 710; height: 70; style: {stroke: "#222222"; font-color: "#111111"; font-size: 24}}
 }
-
-linux: Linux {
-  grid-columns: 1
-  grid-gap: 12
-  apps: "ping, ssh, CoAP" {class: box}
-  ip: "TCP/IP" {class: box}
+grid-columns: 1
+grid-gap: 0
+apps: {
+  class: row
+  n: Applications {class: name}
+  b: "ping, ssh, CoAP" {class: box; style.fill: "#e8f1fb"}
 }
-service: pipeattach {
-  grid-columns: 1
-  grid-gap: 12
-  tun: "lora0 (TUN)" {class: box}
-  slack: "modem adjustments" {class: slack}
-  tncattach: "tncattach's code" {class: box}
+linux: {
+  class: row
+  n: Linux {class: name}
+  b: "TCP/IP" {class: box; style.fill: "#e9f6ec"}
 }
-radio: "Radio" {
-  grid-columns: 1
-  grid-gap: 12
-  modem: "Serial modem" {class: box; width: 160}
+pipeattach: {
+  class: row
+  n: pipeattach {class: name; height: 210}
+  body: {
+    class: col
+    tun: "lora0 (TUN interface)" {class: box; style.fill: "#fff3dc"}
+    kiss: "KISS framing: tncattach's code" {class: box; style.fill: "#fff3dc"}
+    modems: {
+      class: row
+      e220: "Adjustments for the E220" {class: box; width: 430; style: {fill: "#c8371e"; font-color: "#ffffff"}}
+      next: "for another modem" {class: box; width: 280; style: {fill: "#ffffff"; stroke-dash: 4}}
+    }
+  }
 }
-
-linux <-> service: IP {style.font-size: 18}
-service <-> radio: USB {style.font-size: 18}
+radio: {
+  class: row
+  n: Hardware {class: name}
+  b: "Radio modem on a serial port" {class: box; style.fill: "#f1ecf8"}
+}
