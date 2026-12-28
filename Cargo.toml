@@ -1,0 +1,13 @@
+[package]
+name = "pipeattach"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Attaches a serial radio modem to a Linux network interface that you own, with tncattach's own code: no root"
+repository = "https://github.com/ikegam/pipeattach"
+
+[dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"

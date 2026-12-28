@@ -1,0 +1,13 @@
+# pipeattach@lora0 runs the NetworkManager connection lora0 over a serial modem.
+# PORT and OPTIONS are in ~/.config/pipeattach/lora0.conf.
+[Unit]
+Description=IP over a serial radio (%i)
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=%h/.config/pipeattach/%i.conf
+ExecStartPre=/usr/bin/nmcli --wait 10 connection up %i
+ExecStart=%h/.local/bin/pipeattach ${PORT} %i $OPTIONS
+ExecStopPost=-/usr/bin/nmcli --wait 10 connection down %i
+Restart=always
+RestartSec=5
