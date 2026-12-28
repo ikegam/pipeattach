@@ -20,7 +20,7 @@ mod shape;
 mod short;
 mod sixlowpan;
 
-use super::{Event, Interface, Modem, Quiet, Write};
+use super::{Event, KEEP, Interface, Modem, Quiet, Write};
 use crate::kiss;
 use alloc::{collections::VecDeque, vec, vec::Vec};
 use ip::{Assembler, Piece};
@@ -40,9 +40,6 @@ const TO_ALL: u16 = 0xffff;
 const ANSWER_MS: u64 = 2400;
 /// Between the end of a received packet and the next write.
 const PAUSE_MS: u64 = 50;
-/// Frames for the interface and log lines, if nobody takes them.
-const MAX_FRAMES: usize = 64;
-const MAX_LOG: usize = 64;
 const IPV4: [u8; 4] = [0, 0, 8, 0];
 const IPV6: [u8; 4] = [0, 0, 0x86, 0xdd];
 
@@ -71,6 +68,8 @@ pub struct E220 {
     /// For the interface.
     frames: VecDeque<Vec<u8>>,
     log: VecDeque<Event>,
+    /// Most frames, and most log lines, if nobody takes them.
+    keep: usize,
 }
 
 /// At SF9/125 kHz, by a formula that was checked against the modem:
@@ -104,6 +103,7 @@ impl E220 {
             pongs: vec![],
             frames: VecDeque::new(),
             log: VecDeque::new(),
+            keep: KEEP,
         }
     }
 
@@ -134,13 +134,13 @@ impl E220 {
     fn answer(&mut self, packet: Option<Vec<u8>>) {
         let Some(packet) = packet else { return };
         let front = if ip::is_ipv6(&packet) { IPV6 } else { IPV4 };
-        if self.frames.len() < MAX_FRAMES {
+        if self.frames.len() < self.keep {
             self.frames.push_back([&front[..], &packet].concat());
         }
     }
 
     fn note(&mut self, event: Event) {
-        if self.log.len() < MAX_LOG {
+        if self.log.len() < self.keep {
             self.log.push_back(event);
         }
     }
@@ -273,6 +273,11 @@ impl Modem for E220 {
     fn interface(&mut self, interface: Interface) -> bool {
         self.interface = Some(interface);
         true
+    }
+
+    fn keep(&mut self, n: usize) {
+        self.keep = n;
+        self.shaper.keep(n);
     }
 
     fn send(&mut self, now: u64, frame: &[u8], kiss: Vec<u8>) {

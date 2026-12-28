@@ -110,3 +110,29 @@ fn a_silent_modem_is_noted_and_used() {
     assert_eq!((link.next(1003), link.log(), link.idle()), (None, Some(Event::NoAnswer), true));
     assert_eq!(link.wake(), None);
 }
+
+/// Station 1 sends to many that aren't there, and nobody takes the answers.
+#[test]
+fn no_more_is_kept_than_allowed() {
+    for keep in [1, 5] {
+        let mut s = station(1);
+        s.link.keep(keep);
+        s.link.next(0);
+        s.link.sent(0);
+        s.link.next(1000);
+        for to in 2..60 {
+            let frame = udp(to, 1000);
+            s.link.send(1000, &frame, kiss::encode(&frame));
+        }
+        let mut now = 1000;
+        while let Some(wake) = s.link.wake().filter(|w| *w < 10_000_000) {
+            now = wake.max(now + 1);
+            if s.link.next(now).is_some() {
+                s.link.sent(now);
+            }
+        }
+        let frames = std::iter::from_fn(|| s.link.take()).count();
+        let log = std::iter::from_fn(|| s.link.log()).count();
+        assert!(frames <= keep && (1..=keep).contains(&log), "{frames} {log}");
+    }
+}

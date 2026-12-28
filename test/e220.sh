@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.." || exit 1
 B=${1:-$PWD/target/release/pipeattach}
 D=$(mktemp -d); trap 'kill $AIR $PEER 2>/dev/null; rm -r "$D"' EXIT
 host() { # host NUMBER COMMAND
-  unshare -Urn sh -c '
+  # -pf: whatever still runs at the end is ended with it.
+  unshare -Urnpf --kill-child sh -c '
     ip link set lo up; ip tuntap add lora0 mode tun user 0
     ip addr add 10.220.0.'"$1"'/24 dev lora0; ip link set lora0 mtu 1280 up
     ip -6 addr add fd0a:dc00:e220::ff:fe00:'"$1"'/64 dev lora0 nodad

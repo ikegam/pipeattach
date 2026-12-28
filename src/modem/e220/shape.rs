@@ -16,7 +16,7 @@ use coap_lite::{CoapOption, MessageClass, MessageType, Packet as Coap, RequestTy
 
 use super::ip::{self, datagram, echo_reply, is_connect, is_echo_request, udp_packet, unreachable};
 use super::ping::{Packet, EVERYONE, EVERYONE_MS, SHORT_KNOWN, SIX_KNOWN};
-use super::sixlowpan;
+use super::{sixlowpan, KEEP};
 
 /// CoAP.
 const PORT: u16 = 5683;
@@ -35,9 +35,6 @@ const NO_L2_MS: u64 = 600_000;
 /// CoAP's default for how long an answer is good.
 const MAX_AGE_S: u32 = 60;
 const MAX_WAITING: usize = 8;
-/// For all stations together.
-const MAX_WAITING_ALL: usize = 64;
-const MAX_CACHED: usize = 64;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
@@ -122,6 +119,8 @@ pub struct Shaper {
     /// that is out: number, when, and its pings.
     all: Vec<Vec<u8>>,
     round: Option<(u16, u64, Vec<Vec<u8>>)>,
+    /// Most packets that wait for all stations together, and most answers.
+    keep: usize,
 }
 
 fn options(p: &Coap) -> Vec<(u16, Vec<u8>)> {
@@ -142,13 +141,18 @@ impl Shaper {
             cache: VecDeque::new(),
             all: vec![],
             round: None,
+            keep: KEEP,
         }
+    }
+
+    pub fn keep(&mut self, n: usize) {
+        self.keep = n;
     }
 
     /// Whether too much waits already.
     fn full(&self) -> bool {
         let waiting = self.peers.values().map(|p| p.pings.len() + p.parked.len()).sum::<usize>();
-        waiting + self.ready.len() >= MAX_WAITING_ALL
+        waiting + self.ready.len() >= self.keep
     }
 
     fn peer(&mut self, station: u8) -> &mut Peer {
@@ -300,7 +304,7 @@ impl Shaper {
                 peer.pings.drain(..).skip(1).filter_map(|r| echo_reply(&r)).map(Action::Answer).collect();
             self.ready.extend(waiting);
         }
-        self.keep(t, from, packet);
+        self.remember(t, from, packet);
     }
 
     /// Gives up what has waited too long.
@@ -407,7 +411,7 @@ impl Shaper {
         None
     }
 
-    fn keep(&mut self, t: u64, from: u8, packet: &[u8]) {
+    fn remember(&mut self, t: u64, from: u8, packet: &[u8]) {
         let Some(d) = datagram(packet).filter(|d| d.source.1 == PORT) else { return };
         let Ok(answer) = Coap::from_bytes(d.data) else { return };
         let is = |a: &(u16, u16, Question)| a.0 == answer.header.message_id && a.1 == d.destination.1 && a.2 .0 == from;
@@ -418,10 +422,10 @@ impl Shaper {
         let age = answer.get_first_option(CoapOption::MaxAge);
         let age = age.map_or(MAX_AGE_S, |b| b.iter().fold(0u32, |n, &b| n << 8 | b as u32));
         if good && age > 0 {
-            if self.cache.len() >= MAX_CACHED {
+            self.cache.retain(|c| c.0 != question);
+            if self.cache.len() >= self.keep {
                 self.cache.pop_front();
             }
-            self.cache.retain(|c| c.0 != question);
             self.cache.push_back((question, answer, t + age as u64 * 1000));
         }
     }

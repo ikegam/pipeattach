@@ -38,8 +38,9 @@
 //!
 //! It needs an allocator, since packets differ in size and coap-lite needs one
 //! too. For the E220 it keeps at most 64 packets that wait for a station, 64 for
-//! the interface, 64 CoAP answers and 64 log lines (the constants `MAX_...`):
-//! 350 KB if all have 1500 bytes. A test with one other station needed 15 KB.
+//! the interface, 64 CoAP answers and 64 log lines ([`Link::keep`] sets
+//! this number): 350 KB if all have 1500 bytes. A test with one other station
+//! needed 15 KB.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
@@ -87,6 +88,13 @@ impl Link {
     /// False if the modem can't do what is asked for.
     pub fn interface(&mut self, interface: Interface) -> bool {
         self.modem.interface(interface)
+    }
+
+    /// Limits the memory: of the packets that wait for a station, those for the
+    /// interface, CoAP answers and log lines, at most `n` each (at least 1). 64
+    /// if this isn't called.
+    pub fn keep(&mut self, n: usize) {
+        self.modem.keep(n.max(1));
     }
 
     /// Bytes to write to the modem now. Call [`Link::sent`] once they are written.

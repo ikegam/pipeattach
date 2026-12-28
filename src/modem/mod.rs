@@ -7,6 +7,9 @@ use core::fmt;
 
 mod e220;
 
+/// See [`Modem::keep`].
+const KEEP: usize = 64;
+
 pub const NAMES: &str = "kiss|e220";
 
 pub fn find(name: &str, seed: u16) -> Option<Box<dyn Modem>> {
@@ -97,6 +100,8 @@ pub trait Modem {
     fn interface(&mut self, interface: Interface) -> bool {
         interface.ports.is_none()
     }
+    /// Of each kind of thing that is kept, at most this many.
+    fn keep(&mut self, _n: usize) {}
     /// Takes a frame, which `kiss` holds as KISS. Only called when `idle`.
     fn send(&mut self, now: u64, frame: &[u8], kiss: Vec<u8>);
     /// Whether it takes another frame. The others wait in the interface's queue.
