@@ -10,12 +10,12 @@ linux: Linux {
   grid-gap: 12
   apps: "ping, ssh, CoAP" {class: box}
   ip: "TCP/IP" {class: box}
-  tun: "lora0 (TUN)" {class: box}
 }
-service: "One small program" {
+service: pipeattach {
   grid-columns: 1
   grid-gap: 12
-  pipeattach: "pipeattach" {class: slack}
+  tun: "lora0 (TUN)" {class: box}
+  slack: "modem adjustments" {class: slack}
   tncattach: "tncattach's code" {class: box}
 }
 radio: "Radio" {
