@@ -6,7 +6,7 @@ license = "MIT"
 description = "Attaches a serial modem to a Linux network interface that you own, with tncattach's own code: no root"
 repository = "https://github.com/ikegam/pipeattach"
 
-# The program is for Linux. Elsewhere only the library is built, without the C code.
+# The program is for Linux. Elsewhere only the library is built.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 

@@ -2,16 +2,18 @@
 
 Attach a serial modem to Linux as an ordinary network interface. No root, no daemon code, no new protocol.
 
-![A stack, from top to bottom: applications, TCP, UDP, ICMP and raw IP over IP in Linux, pipeattach with lora0, tncattach's KISS framing and the adjustments for each modem, and the serial modem](doc/overview.svg)
+![Two stacks side by side, Linux and ESP32. Both have programs, TCP, UDP and ICMP over IP, lora0, tncattach's KISS framing, the adjustments for each modem, a serial driver and the serial modem. The KISS framing and the adjustments are the same source files on both](doc/overview.svg)
 
 pipeattach connects proven parts and adds only the slack needed where they don't quite fit. Only the red part is new.
 
-- **[tncattach](https://github.com/markqvist/tncattach)** by Mark Qvist does the KISS framing and the serial port. Its code is compiled in unchanged.
+- **[tncattach](https://github.com/markqvist/tncattach)** by Mark Qvist does the KISS framing, and on Linux the serial port. Its code is compiled in unchanged.
 - **NetworkManager** makes the interface and gives it to your user, so no root is needed.
 - **systemd** starts, restarts and logs it.
 - **pipeattach** moves the packets, and holds what each kind of modem needs at layer 2 and below.
 
 The same source files are meant to serve Linux and firmware, without a fork or a copy. So all that a modem needs is a `no_std` library that is given bytes and the time, and does no input or output itself. The Linux program around it is one file, [`main.rs`](src/main.rs).
+
+**88% of the Linux program's code also goes into firmware as it is**: 1819 of 2075 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which firmware brings its own code.
 
 ## Supported modems
 
@@ -92,9 +94,9 @@ Tests: `cargo test`, which also runs the library with a simulated clock; `sh tes
 pipeattach = { git = "https://github.com/ikegam/pipeattach" }
 ```
 
-Outside Linux, cargo builds only the library, without tncattach's C code. You bring the serial port, a clock in ms, an IP stack and an allocator. The loop is at the top of [`lib.rs`](src/lib.rs): `next` gives bytes to write, `receive` takes what was read, `send` and `take` are for IP packets, and `wake` says how long to sleep. tncattach's KISS.c writes to file descriptors, so firmware uses [`kiss.rs`](src/kiss.rs), which is tested against it.
+Outside Linux, cargo builds only the library, with tncattach's `KISS.c`, so it needs a C compiler for the target: set `CC_<target>` if cargo doesn't find it, and `CFLAGS_<target>=-mabi=ilp32f` for an ESP32-P4. You bring the serial port, a clock in ms, an IP stack and an allocator. The loop is at the top of [`lib.rs`](src/lib.rs): `next` gives bytes to write, `receive` takes what was read, `send` and `take` are for IP packets, and `wake` says how long to sleep. `KISS.c` writes to file descriptors; [`build.rs`](build.rs) gives its `write` another name, and [`kiss.rs`](src/kiss.rs) collects the bytes.
 
-The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. So far that and a build for `riscv32imafc-unknown-none-elf` (about 50 KB of code) compile, but nothing has run on a microcontroller yet. On a small one, lower `Link::keep`.
+The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. So far it starts on the Tab5 (ESP32-P4) and sends packets into lwIP, but it hasn't been used with a modem yet. The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
 
 ## What had to be adjusted
 

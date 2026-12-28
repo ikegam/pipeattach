@@ -1,6 +1,5 @@
-# d2 --pad 4 doc/overview.d2 doc/overview.svg
-# Boxes on top of each other: what touches talks to each other. The widths
-# have to add up to 900 in each row. The colors suit light and dark pages.
+# Linux and ESP32 side by side, row by row. Drawn by `make figures`.
+# The widths have to add up to 900 in each row of a stack.
 style.fill: transparent
 classes: {
   row: {label: ""; grid-rows: 1; grid-gap: 0; style: {stroke-width: 0; fill: transparent}}
@@ -9,44 +8,134 @@ classes: {
   box: {width: 710; height: 70; style: {stroke: "#222222"; font-color: "#111111"; font-size: 24}}
 }
 grid-columns: 1
-grid-gap: 0
-apps: {
-  class: row
-  n: Applications {class: name}
-  ssh: "ssh" {class: box; width: 230; style.fill: "#e8f1fb"}
-  coap: "CoAP" {class: box; width: 230; style.fill: "#e8f1fb"}
-  ping: "ping" {class: box; width: 250; style.fill: "#e8f1fb"}
-}
-linux: {
-  class: row
-  n: Linux {class: name; height: 140}
-  body: {
-    class: col
-    l4: {
-      class: row
-      tcp: "TCP" {class: box; width: 230; style.fill: "#e9f6ec"}
-      udp: "UDP" {class: box; width: 230; style.fill: "#e9f6ec"}
-      raw: "ICMP, raw IP" {class: box; width: 250; style.fill: "#e9f6ec"}
+grid-gap: 16
+stacks: {
+  label: ""
+  grid-rows: 1
+  vertical-gap: 0
+  horizontal-gap: 60
+  style: {stroke-width: 0; fill: transparent}
+  linux: {
+    label: ""
+    grid-columns: 1
+    grid-gap: 14
+    style: {stroke-width: 0; fill: transparent}
+    t: "Linux" {width: 900; height: 50; style: {stroke-width: 0; fill: transparent; font-size: 32; bold: true; font-color: "#808080"}}
+    s: {
+      label: ""
+      grid-columns: 1
+      grid-gap: 0
+      style: {stroke-width: 0; fill: transparent}
+      apps: {
+        class: row
+        n: Applications {class: name}
+        ssh: "ssh" {class: box; width: 230; style.fill: "#e8f1fb"}
+        coap: "CoAP" {class: box; width: 230; style.fill: "#e8f1fb"}
+        ping: "ping" {class: box; width: 250; style.fill: "#e8f1fb"}
+      }
+      linux: {
+        class: row
+        n: Linux {class: name; height: 140}
+        body: {
+          class: col
+          l4: {
+            class: row
+            tcp: "TCP" {class: box; width: 230; style.fill: "#e9f6ec"}
+            udp: "UDP" {class: box; width: 230; style.fill: "#e9f6ec"}
+            raw: "ICMP, raw IP" {class: box; width: 250; style.fill: "#e9f6ec"}
+          }
+          ip: "IP" {class: box; style.fill: "#e9f6ec"}
+        }
+      }
+      pipeattach: {
+        class: row
+        n: pipeattach {class: name; height: 210; style.font-color: "#ff7a66"}
+        body: {
+          class: col
+          tun: "lora0 (TUN interface)" {class: box; style.fill: "#e8f1fb"}
+          kiss: "KISS framing: tncattach's code" {class: box; style.fill: "#fff3dc"}
+          modems: {
+            class: row
+            e220: "Adjustments for the E220" {class: box; width: 430; style: {fill: "#c8371e"; font-color: "#ffffff"}}
+            next: "for another modem" {class: box; width: 280; style: {fill: "#ffffff"; stroke-dash: 4}}
+          }
+        }
+      }
+      driver: {
+        class: row
+        n: Linux {class: name}
+        b: "Serial driver (tty)" {class: box; style.fill: "#e9f6ec"}
+      }
+      radio: {
+        class: row
+        n: Hardware {class: name}
+        b: "Serial modem" {class: box; style.fill: "#f1ecf8"}
+      }
     }
-    ip: "IP" {class: box; style.fill: "#e9f6ec"}
+  }
+  esp: {
+    label: ""
+    grid-columns: 1
+    grid-gap: 14
+    style: {stroke-width: 0; fill: transparent}
+    t: "ESP32 (M5Stack)" {width: 900; height: 50; style: {stroke-width: 0; fill: transparent; font-size: 32; bold: true; font-color: "#808080"}}
+    s: {
+      label: ""
+      grid-columns: 1
+      grid-gap: 0
+      style: {stroke-width: 0; fill: transparent}
+      apps: {
+        class: row
+        n: Firmware {class: name}
+        tcp: "TCP server" {class: box; width: 230; style.fill: "#e8f1fb"}
+        beacon: "beacon" {class: box; width: 230; style.fill: "#e8f1fb"}
+        other: "your program" {class: box; width: 250; style: {fill: "#ffffff"; stroke-dash: 4}}
+      }
+      idf: {
+        class: row
+        n: "ESP-IDF\n(lwIP)" {class: name; height: 140}
+        body: {
+          class: col
+          l4: {
+            class: row
+            tcp: "TCP" {class: box; width: 230; style.fill: "#e9f6ec"}
+            udp: "UDP" {class: box; width: 230; style.fill: "#e9f6ec"}
+            raw: "ICMP (ping)" {class: box; width: 250; style.fill: "#e9f6ec"}
+          }
+          ip: "IP" {class: box; style.fill: "#e9f6ec"}
+        }
+      }
+      glue: {
+        class: row
+        n: Firmware {class: name}
+        b: "lora0 (lwIP interface)" {class: box; style.fill: "#e8f1fb"}
+      }
+      pipeattach: {
+        class: row
+        n: "pipeattach\n(library)" {class: name; height: 140; style.font-color: "#ff7a66"}
+        body: {
+          class: col
+          kiss: "KISS framing: tncattach's code" {class: box; style.fill: "#fff3dc"}
+          modems: {
+            class: row
+            e220: "Adjustments for the E220" {class: box; width: 430; style: {fill: "#c8371e"; font-color: "#ffffff"}}
+            next: "for another modem" {class: box; width: 280; style: {fill: "#ffffff"; stroke-dash: 4}}
+          }
+        }
+      }
+      driver: {
+        class: row
+        n: ESP-IDF {class: name}
+        b: "Serial driver (USB host or UART)" {class: box; style.fill: "#e9f6ec"}
+      }
+      radio: {
+        class: row
+        n: Hardware {class: name}
+        b: "Serial modem" {class: box; style.fill: "#f1ecf8"}
+      }
+    }
   }
 }
-pipeattach: {
-  class: row
-  n: pipeattach {class: name; height: 210; style.font-color: "#ff7a66"}
-  body: {
-    class: col
-    tun: "lora0 (TUN interface)" {class: box; style.fill: "#fff3dc"}
-    kiss: "KISS framing: tncattach's code" {class: box; style.fill: "#fff3dc"}
-    modems: {
-      class: row
-      e220: "Adjustments for the E220" {class: box; width: 430; style: {fill: "#c8371e"; font-color: "#ffffff"}}
-      next: "for another modem" {class: box; width: 280; style: {fill: "#ffffff"; stroke-dash: 4}}
-    }
-  }
-}
-radio: {
-  class: row
-  n: Hardware {class: name}
-  b: "Serial modem" {class: box; style.fill: "#f1ecf8"}
+note: "Yellow and red: the same source files on both, 88% of the Linux program's code" {
+  width: 1860; height: 56; style: {stroke-width: 0; fill: transparent; font-size: 28; bold: true; font-color: "#808080"}
 }
