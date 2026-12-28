@@ -2,9 +2,9 @@
 
 Attach a serial radio modem to Linux as an ordinary network interface. No root, no daemon code, no new protocol.
 
-```
-ping, ssh, CoAP ── Linux TCP/IP ── lora0 (TUN) ── pipeattach ── USB serial ── radio modem ))) peer
-```
+![ping, ssh and CoAP use the TUN interface lora0; pipeattach, with tncattach's code inside, carries its IP packets to a serial modem over USB](doc/overview.svg)
+
+Only the red part is new.
 
 pipeattach connects proven parts and adds only the slack needed where they don't quite fit:
 
