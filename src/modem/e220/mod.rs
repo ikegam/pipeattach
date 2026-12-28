@@ -20,11 +20,12 @@ mod shape;
 mod short;
 mod sixlowpan;
 
-use super::{Interface, Modem, Quiet, Write};
+use super::{Event, Interface, Modem, Quiet, Write};
+use crate::kiss;
+use alloc::{collections::VecDeque, vec, vec::Vec};
 use ip::{Assembler, Piece};
 use ping::{Kind, Packet, EVERYONE, EVERYONE_MS, SHORT_KNOWN, SIX_KNOWN};
 use shape::{Action, Shaper};
-use std::collections::VecDeque;
 
 /// Reads the status registers A0 to A4: three of Strict Mode, the noise on the
 /// channel, and the RSSI of the last packet. Not sent over the air.
@@ -39,6 +40,9 @@ const TO_ALL: u16 = 0xffff;
 const ANSWER_MS: u64 = 2400;
 /// Between the end of a received packet and the next write.
 const PAUSE_MS: u64 = 50;
+/// Frames for the interface and log lines, if nobody takes them.
+const MAX_FRAMES: usize = 64;
+const MAX_LOG: usize = 64;
 const IPV4: [u8; 4] = [0, 0, 8, 0];
 const IPV6: [u8; 4] = [0, 0, 0x86, 0xdd];
 
@@ -66,33 +70,13 @@ pub struct E220 {
     pongs: Vec<(u64, Packet)>,
     /// For the interface.
     frames: VecDeque<Vec<u8>>,
+    log: VecDeque<Event>,
 }
 
-impl Default for E220 {
-    fn default() -> Self {
-        let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u16);
-        Self {
-            packet: vec![],
-            last: 0,
-            answered: false,
-            interface: None,
-            shaper: Shaper::new(now),
-            // Three of the longest packets.
-            repeats: ip::Repeats::new(3 * (airtime_ms(MAX) + 200)),
-            four: Assembler::default(),
-            six: Default::default(),
-            id: now,
-            out: VecDeque::new(),
-            begun: false,
-            pongs: vec![],
-            frames: VecDeque::new(),
-        }
-    }
-}
-
-/// At SF9/125 kHz, by a formula that was checked against the modem.
+/// At SF9/125 kHz, by a formula that was checked against the modem:
+/// (47.25 + ceil((8 * bytes + 32) / 28) * 5) * 4.096.
 fn airtime_ms(bytes: usize) -> u64 {
-    ((47.25 + ((8 * bytes + 32) as f64 / 28.0).ceil() * 5.0) * 4.096) as u64
+    (189 + (8 * bytes as u64 + 32).div_ceil(28) * 20) * 1024 / 1000
 }
 
 /// To station `to`, or [`TO_ALL`], on channel 0. A longer one is cut by the modem.
@@ -103,6 +87,26 @@ fn write(to: u16, data: &[u8], wait_ms: u64) -> Write {
 }
 
 impl E220 {
+    pub fn new(seed: u16) -> Self {
+        Self {
+            packet: vec![],
+            last: 0,
+            answered: false,
+            interface: None,
+            shaper: Shaper::new(seed),
+            // Three of the longest packets.
+            repeats: ip::Repeats::new(3 * (airtime_ms(MAX) + 200)),
+            four: Assembler::default(),
+            six: Default::default(),
+            id: seed,
+            out: VecDeque::new(),
+            begun: false,
+            pongs: vec![],
+            frames: VecDeque::new(),
+            log: VecDeque::new(),
+        }
+    }
+
     fn me(&self) -> Option<u8> {
         self.interface.as_ref().map(|i| i.address[3])
     }
@@ -130,7 +134,15 @@ impl E220 {
     fn answer(&mut self, packet: Option<Vec<u8>>) {
         let Some(packet) = packet else { return };
         let front = if ip::is_ipv6(&packet) { IPV6 } else { IPV4 };
-        self.frames.push_back([&front[..], &packet].concat());
+        if self.frames.len() < MAX_FRAMES {
+            self.frames.push_back([&front[..], &packet].concat());
+        }
+    }
+
+    fn note(&mut self, event: Event) {
+        if self.log.len() < MAX_LOG {
+            self.log.push_back(event);
+        }
     }
 
     fn put(&mut self, write: Write) {
@@ -138,7 +150,7 @@ impl E220 {
     }
 
     fn pieces(&mut self, to: u8, pieces: Option<Vec<Vec<u8>>>) {
-        let Some(pieces) = pieces else { return println!("tx: too long") };
+        let Some(pieces) = pieces else { return self.note(Event::TooLong) };
         let last = pieces.len() - 1;
         for (i, piece) in pieces.iter().enumerate() {
             let wait = if i == last { ANSWER_MS } else { 0 };
@@ -168,7 +180,7 @@ impl E220 {
         } else if self.shaper.knows_short(to) {
             self.pieces(to, ip::split(&packet, me, self.id as u8, MAX));
         } else {
-            self.put(write(TO_ALL, &short::kiss(&frame), ANSWER_MS));
+            self.put(write(TO_ALL, &kiss::encode(&frame), ANSWER_MS));
         }
     }
 
@@ -189,7 +201,7 @@ impl E220 {
         let mine = self.station(&packet, 16) == self.me();
         let from = self.station(&packet, 12).filter(|from| Some(*from) != self.me());
         if !self.allowed(&packet, true) {
-            println!("rx: dropped, port not open");
+            self.note(Event::PortClosed);
             return Quiet { ms: PAUSE_MS, answer: mine };
         }
         if let (true, Some(from)) = (mine, from) {
@@ -202,7 +214,7 @@ impl E220 {
     fn pinged(&mut self, now: u64, p: Packet, rssi: Option<i16>) -> Quiet {
         let me = self.me();
         if Some(p.from) == me {
-            println!("rx: another station has our number, {}", p.from);
+            self.note(Event::SameNumber(p.from));
         } else if p.kind == Kind::Pong && Some(p.to) == me {
             self.shaper.pong(&p);
             return Quiet { ms: PAUSE_MS, answer: true };
@@ -254,6 +266,9 @@ impl Modem for E220 {
     }
     fn answered(&self) -> bool {
         self.answered
+    }
+    fn no_answer(&mut self) {
+        self.note(Event::NoAnswer);
     }
     fn interface(&mut self, interface: Interface) -> bool {
         self.interface = Some(interface);
@@ -320,9 +335,9 @@ impl Modem for E220 {
         self.pongs.iter().map(|p| p.0).chain(out).chain(self.shaper.wake()).min()
     }
 
-    fn receive(&mut self, now: u64, bytes: &[u8], kiss: &mut dyn FnMut(&[u8])) -> Option<Quiet> {
+    fn receive(&mut self, now: u64, bytes: &[u8], to_kiss: &mut dyn FnMut(&[u8])) -> Option<Quiet> {
         if now > self.last + GAP_MS && !self.packet.is_empty() {
-            println!("rx: {} bytes that are no whole packet", self.packet.len());
+            self.note(Event::Incomplete(self.packet.len()));
             self.packet.clear();
         }
         self.last = now;
@@ -334,31 +349,32 @@ impl Modem for E220 {
             }
             let packet: Vec<u8> = self.packet.drain(..=size).collect();
             if size < 4 || packet.iter().fold(0, |x, b| x ^ b) != 0 {
-                println!("rx: damaged, or the modem is not in Strict Mode");
+                self.note(Event::Damaged);
                 self.packet.clear();
                 break;
             }
             let body = &packet[1..size];
             if let (false, Some(&[_, _, _, noise, _])) = (self.answered, body.strip_prefix(QUESTION)) {
                 self.answered = true;
-                println!("modem: E220 in Strict Mode, noise {} dBm", dbm(noise));
+                self.note(Event::Ready(dbm(noise)));
                 continue;
             }
             let (to, data) = (u16::from_be_bytes([body[0], body[1]]), &body[2..body.len() - 1]);
             // 0 comes when the sender is too close to measure.
             let rssi = body.last().filter(|b| **b != 0).map(|b| dbm(*b));
-            let level = rssi.map_or("very strong".into(), |r| format!("{r} dBm"));
-            let long = self.net().and_then(|net| short::lengthen(data, net)).map(|frame| short::kiss(&frame));
-            // The start, enough for IP and what is right above it.
-            let start: String = long.as_deref().unwrap_or(data).iter().take(48).map(|b| format!("{b:02x}")).collect();
-            println!("rx: {} bytes, {level}, {start}", data.len());
-            quiet = Some(self.data(now, to, data, rssi, kiss));
+            let long = self.net().and_then(|net| short::lengthen(data, net)).map(|frame| kiss::encode(&frame));
+            let start = long.as_deref().unwrap_or(data).iter().take(48).copied().collect();
+            self.note(Event::Received { len: data.len(), rssi, start });
+            quiet = Some(self.data(now, to, data, rssi, to_kiss));
         }
         quiet
     }
 
     fn take(&mut self) -> Option<Vec<u8>> {
         self.frames.pop_front()
+    }
+    fn log(&mut self) -> Option<Event> {
+        self.log.pop_front()
     }
 }
 
@@ -379,6 +395,8 @@ mod tests {
     #[test]
     fn time_on_air() {
         assert_eq!((airtime_ms(6), airtime_ms(38)), (254, 439));
+        let exact = |n: usize| (47.25 + ((8 * n + 32) as f64 / 28.0).ceil() * 5.0) * 4.096;
+        assert!((0..=MAX).all(|n| airtime_ms(n) == exact(n) as u64));
     }
 
     /// As it came from a real modem, very close.
@@ -386,7 +404,7 @@ mod tests {
 
     #[test]
     fn packets_come_whole_in_pieces_or_together() {
-        let mut m = E220::default();
+        let mut m = E220::new(0);
         assert_eq!(feed(&mut m, 0, &HELLO), (true, b"HELLO".to_vec()));
         assert_eq!(feed(&mut m, 0, &HELLO[..9]), (false, vec![]));
         assert_eq!(feed(&mut m, 9, &HELLO[9..]), (true, b"HELLO".to_vec()));
@@ -395,7 +413,7 @@ mod tests {
 
     #[test]
     fn damaged_packets_are_dropped() {
-        let mut m = E220::default();
+        let mut m = E220::new(0);
         let mut bad = HELLO;
         bad[4] ^= 1;
         assert_eq!(feed(&mut m, 0, &bad), (false, vec![]));
@@ -404,14 +422,14 @@ mod tests {
 
     #[test]
     fn half_a_packet_is_forgotten() {
-        let mut m = E220::default();
+        let mut m = E220::new(0);
         assert_eq!(feed(&mut m, 0, &HELLO[..5]), (false, vec![]));
         assert_eq!(feed(&mut m, GAP_MS + 1, &HELLO), (true, b"HELLO".to_vec()));
     }
 
     #[test]
     fn the_answer_is_no_packet() {
-        let mut m = E220::default();
+        let mut m = E220::new(0);
         let mut answer = vec![11, 0xff, 0xff, 0xc1, 0xa0, 5, 0, 0, 9, 0x88, 0xc7];
         answer.push(answer.iter().fold(0, |x, b| x ^ b));
         assert_eq!(feed(&mut m, 0, &answer), (false, vec![]));
@@ -419,7 +437,7 @@ mod tests {
     }
 
     fn station(n: u8, ports: Option<Vec<u16>>) -> E220 {
-        let mut m = E220::default();
+        let mut m = E220::new(0);
         m.interface(Interface { address: [10, 220, 0, n], ipv6: true, ports });
         m
     }

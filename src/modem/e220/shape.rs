@@ -9,7 +9,8 @@
 //!   every now and then.
 //! - Packets lose their headers, for stations that can put them back.
 
-use std::collections::{HashMap, VecDeque};
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::{vec, vec::Vec};
 
 use coap_lite::{CoapOption, MessageClass, MessageType, Packet as Coap, RequestType, ResponseType};
 
@@ -109,7 +110,7 @@ impl Peer {
 type Question = (u8, Vec<(u16, Vec<u8>)>);
 
 pub struct Shaper {
-    peers: HashMap<u8, Peer>,
+    peers: BTreeMap<u8, Peer>,
     seq: u16,
     ready: VecDeque<Action>,
     /// GETs on their way: message number and port of the program.
@@ -132,7 +133,7 @@ fn path(options: &[(u16, Vec<u8>)]) -> Vec<&[u8]> {
 impl Shaper {
     pub fn new(seq: u16) -> Self {
         Self {
-            peers: HashMap::new(),
+            peers: BTreeMap::new(),
             seq,
             ready: VecDeque::new(),
             asked: VecDeque::new(),
@@ -219,7 +220,7 @@ impl Shaper {
 
     pub fn ping_sent(&mut self, to: u8, t: u64) {
         if to == EVERYONE {
-            self.round = Some((self.seq, t, std::mem::take(&mut self.all)));
+            self.round = Some((self.seq, t, core::mem::take(&mut self.all)));
             self.seq = self.seq.wrapping_add(1);
             return;
         }

@@ -1,17 +1,18 @@
 //! Layer 2 and below, one file or folder per kind of modem. What every modem
-//! shares stays in main.rs. To add a modem: a file here, a name, and a line in
+//! shares is in lib.rs. To add a modem: a file here, a name, and a line in
 //! `find`.
 
-use std::collections::VecDeque;
+use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
+use core::fmt;
 
 mod e220;
 
 pub const NAMES: &str = "kiss|e220";
 
-pub fn find(name: &str) -> Option<Box<dyn Modem>> {
+pub fn find(name: &str, seed: u16) -> Option<Box<dyn Modem>> {
     match name {
         "kiss" => Some(Box::<Kiss>::default()),
-        "e220" => Some(Box::<e220::E220>::default()),
+        "e220" => Some(Box::new(e220::E220::new(seed))),
         _ => None,
     }
 }
@@ -40,6 +41,46 @@ pub struct Quiet {
     pub answer: bool,
 }
 
+/// What is worth a line in the log.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The modem is the right one. The noise on the channel, in dBm.
+    Ready(i16),
+    NoAnswer,
+    /// How long the data was, how strong in dBm unless too close to measure,
+    /// and the start of it, enough for IP and what is right above it.
+    Received { len: usize, rssi: Option<i16>, start: Vec<u8> },
+    /// So many bytes were no whole packet.
+    Incomplete(usize),
+    Damaged,
+    PortClosed,
+    /// Another station has our number.
+    SameNumber(u8),
+    TooLong,
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Event::Ready(noise) => write!(f, "modem: E220 in Strict Mode, noise {noise} dBm"),
+            Event::NoAnswer => write!(f, "modem: no answer. Is it the right --modem, with the right settings?"),
+            Event::Received { len, rssi, start } => {
+                write!(f, "rx: {len} bytes, ")?;
+                match rssi {
+                    Some(rssi) => write!(f, "{rssi} dBm, ")?,
+                    None => write!(f, "very strong, ")?,
+                }
+                start.iter().try_for_each(|b| write!(f, "{b:02x}"))
+            }
+            Event::Incomplete(len) => write!(f, "rx: {len} bytes that are no whole packet"),
+            Event::Damaged => write!(f, "rx: damaged, or the modem is not in Strict Mode"),
+            Event::PortClosed => write!(f, "rx: dropped, port not open"),
+            Event::SameNumber(n) => write!(f, "rx: another station has our number, {n}"),
+            Event::TooLong => write!(f, "tx: too long"),
+        }
+    }
+}
+
 /// Frames are what the interface gives: 4 bytes of flags and ethertype, then
 /// IP. Times are in ms. The defaults are for a modem that needs nothing but KISS.
 pub trait Modem {
@@ -50,6 +91,8 @@ pub trait Modem {
     fn answered(&self) -> bool {
         true
     }
+    /// None came in time.
+    fn no_answer(&mut self) {}
     /// False if it can't do what is asked for.
     fn interface(&mut self, interface: Interface) -> bool {
         interface.ports.is_none()
@@ -69,6 +112,9 @@ pub trait Modem {
     }
     /// A frame for the interface that didn't come as KISS.
     fn take(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+    fn log(&mut self) -> Option<Event> {
         None
     }
 }

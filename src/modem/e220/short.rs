@@ -11,6 +11,8 @@
 //! service. A KISS frame starts with 0xc0, so both can be told apart. All
 //! checksums above IP are sent: at the edge of the range, damage must show.
 
+use alloc::{vec, vec::Vec};
+
 const FORM: u8 = 0x80;
 const UDP: u8 = 17;
 /// Flags and ethertype for IPv4, in front of each packet as in tncattach.
@@ -83,20 +85,6 @@ pub fn lengthen(short: &[u8], net: [u8; 3]) -> Option<Vec<u8>> {
     Some([&PI[..], &h, &data].concat())
 }
 
-/// `frame` as KISS, the way KISS.c takes it.
-pub fn kiss(frame: &[u8]) -> Vec<u8> {
-    let mut b = vec![0xc0, 0];
-    for byte in frame {
-        match byte {
-            0xc0 => b.extend([0xdb, 0xdc]),
-            0xdb => b.extend([0xdb, 0xdd]),
-            _ => b.push(*byte),
-        }
-    }
-    b.push(0xc0);
-    b
-}
-
 /// The checksum of a header, or 0 if the one in it is right.
 fn sum(header: &[u8; 20]) -> u16 {
     let mut s: u32 = header.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]]) as u32).sum();
@@ -126,7 +114,7 @@ mod tests {
     fn a_beacon_takes_11_bytes() {
         let short = shorten(&frame(UDP, 0, 0, 0x40, &BEACON), NET).unwrap();
         assert_eq!(short, [0x81, 3, 255, 0xad, 0x5c, 0x13, 0x91, 0x12, 0x34, b'5', b'\n']);
-        assert_eq!(kiss(&frame(UDP, 0, 0, 0x40, &BEACON)).len(), 37);
+        assert_eq!(crate::kiss::encode(&frame(UDP, 0, 0, 0x40, &BEACON)).len(), 37);
         // The id of a packet that may not be fragmented is dropped.
         assert_eq!(shorten(&frame(UDP, 0, 77, 0x40, &BEACON), NET), Some(short));
     }

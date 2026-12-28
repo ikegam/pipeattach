@@ -6,8 +6,11 @@ license = "MIT"
 description = "Attaches a serial modem to a Linux network interface that you own, with tncattach's own code: no root"
 repository = "https://github.com/ikegam/pipeattach"
 
-[dependencies]
+# The program is for Linux. Elsewhere only the library is built, without the C code.
+[target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+[dependencies]
 # Reads and writes CoAP packets, to keep answers.
 coap-lite = { version = "0.13.3", default-features = false }
 
