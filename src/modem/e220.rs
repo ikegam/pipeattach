@@ -72,7 +72,10 @@ impl Modem for E220 {
             }
             let (data, rssi) = (&body[2..body.len() - 1], body[body.len() - 1]);
             // 0 comes when the sender is too close to measure.
-            println!("rx: {} bytes, {}", data.len(), if rssi == 0 { "very strong".into() } else { format!("{} dBm", dbm(rssi)) });
+            let level = if rssi == 0 { "very strong".into() } else { format!("{} dBm", dbm(rssi)) };
+            // The start, enough for IP and what is right above it.
+            let start: String = data.iter().take(48).map(|b| format!("{b:02x}")).collect();
+            println!("rx: {} bytes, {level}, {start}", data.len());
             kiss(data);
             ended = true;
         }
