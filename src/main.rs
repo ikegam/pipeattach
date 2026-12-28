@@ -1,30 +1,25 @@
-//! `pipeattach PORT [IFACE] [--prefix ffff00] [--wait 2400] [--ipv6]`: joins a serial radio and a TUN interface with
-//! tncattach's code, and speaks the same bytes on the air as tncattach.
+//! `pipeattach PORT [IFACE] [--modem NAME] [--ipv6]`: joins a serial radio and a TUN
+//! interface with tncattach's code, and speaks the same bytes on the air as tncattach.
 //!
 //! The interface exists already and belongs to the user (NetworkManager makes
-//! it), so this needs no root. Address, MTU and "up" are set there too.
-//! `--prefix` is what the modem wants before each packet, in hex: for an E220
-//! with fixed addressing, the address (ffff: everyone) and the channel. KISS
-//! ignores the RSSI byte that such a modem adds after a packet.
+//! it), so this needs no root. Address, MTU and "up" are set there too. Packets
+//! that cannot be written yet wait in the interface's queue.
 //!
-//! `--wait` is for a radio that loses what it is receiving when it is written
-//! to: after a packet, nothing more is written until an answer came or this
-//! many milliseconds passed. The packets wait in the interface's queue.
+//! What only one kind of modem needs is in modem/.
 //!
 //! Any error ends the program: systemd starts it again.
+
+mod modem;
 
 use std::ffi::{c_char, c_int, CString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const BAUD: c_int = 115_200;
 /// tncattach's MTU_MAX.
 const BUFFER: usize = 1522;
-/// Longer than the pauses inside one packet from the radio, shorter than any
-/// packet takes on the air.
-const TAIL: Duration = Duration::from_millis(50);
 /// Flags and ethertype, which tncattach also sends over the air.
 const PI: usize = 4;
 
@@ -58,20 +53,20 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
-    const USAGE: &str = "usage: pipeattach PORT [IFACE] [--prefix HEX] [--wait MS] [--ipv6]";
-    let (mut names, mut prefix, mut ipv6, mut wait) = (Vec::new(), Vec::new(), false, 0);
+    let names_of_modems = modem::ALL.iter().map(|m| m.name).collect::<Vec<_>>().join("|");
+    let usage = || io::Error::other(format!("usage: pipeattach PORT [IFACE] [--modem {names_of_modems}] [--ipv6]"));
+    let (mut names, mut modem, mut ipv6) = (Vec::new(), &modem::ALL[0], false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--ipv6" => ipv6 = true,
-            "--prefix" => prefix = args.next().and_then(|h| hex(&h)).ok_or(io::Error::other(USAGE))?,
-            "--wait" => wait = args.next().and_then(|n| n.parse().ok()).ok_or(io::Error::other(USAGE))?,
-            a if a.starts_with("--") => return Err(io::Error::other(USAGE)),
+            "--modem" => modem = args.next().and_then(|n| modem::find(&n)).ok_or_else(usage)?,
+            a if a.starts_with("--") => return Err(usage()),
             _ => names.push(arg),
         }
     }
     if names.is_empty() || names.len() > 2 {
-        return Err(io::Error::other(USAGE));
+        return Err(usage());
     }
     let mut tun = open_tun(names.get(1).map_or("lora0", |s| s))?;
     let path = CString::new(names[0].as_str())?;
@@ -101,12 +96,12 @@ fn run() -> io::Result<()> {
             let n = tun.read(&mut buffer)?;
             if wanted(&buffer[..n], ipv6) {
                 let len = check(unsafe { kiss_write_frame(kiss_out.as_raw_fd(), buffer.as_ptr(), n as c_int) })?;
-                let mut packet = prefix.clone();
-                packet.resize(prefix.len() + len as usize, 0);
-                framed.read_exact(&mut packet[prefix.len()..])?;
+                let mut packet = modem.prefix.to_vec();
+                packet.resize(modem.prefix.len() + len as usize, 0);
+                framed.read_exact(&mut packet[modem.prefix.len()..])?;
                 port_out.write_all(&packet)?;
                 written = Instant::now();
-                quiet_until = written + Duration::from_millis(wait);
+                quiet_until = written + modem.wait;
             }
         }
         if fds[1].revents != 0 {
@@ -116,8 +111,8 @@ fn run() -> io::Result<()> {
             }
             // An answer, whose last bytes may still be on their way. What comes right
             // after a write is the end of an earlier packet instead.
-            if wait > 0 && written.elapsed() > TAIL {
-                quiet_until = Instant::now() + TAIL;
+            if !modem.wait.is_zero() && written.elapsed() > modem.tail {
+                quiet_until = Instant::now() + modem.tail;
             }
             // Whole frames go to the interface from inside KISS.c.
             buffer[..n as usize].iter().for_each(|b| unsafe { kiss_serial_read(*b) });
@@ -151,10 +146,6 @@ fn wanted(frame: &[u8], ipv6: bool) -> bool {
     }
 }
 
-fn hex(text: &str) -> Option<Vec<u8>> {
-    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok()).collect()
-}
-
 fn check(result: c_int) -> io::Result<c_int> {
     if result < 0 { Err(io::Error::last_os_error()) } else { Ok(result) }
 }
@@ -184,9 +175,9 @@ mod tests {
     }
 
     #[test]
-    fn prefix_is_hex() {
-        assert_eq!(hex("ffff00"), Some(vec![255, 255, 0]));
-        assert_eq!(hex("fff"), None);
-        assert_eq!(hex("zz"), None);
+    fn modems_are_found_by_name() {
+        assert_eq!(modem::ALL[0].name, "kiss");
+        assert_eq!(modem::find("e220").unwrap().prefix, [0xff, 0xff, 0]);
+        assert!(modem::find("e22").is_none());
     }
 }

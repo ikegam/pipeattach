@@ -11,9 +11,9 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 - **[tncattach](https://github.com/markqvist/tncattach)** by Mark Qvist does the KISS framing and the serial port. Its code is a submodule, compiled in unchanged, and the bytes on the air are the same.
 - **NetworkManager** makes the interface and gives it to your user, so pipeattach itself needs no root.
 - **systemd** starts, restarts and logs it.
-- **pipeattach** is one short Rust file between the two.
+- **pipeattach** moves packets between the two, and holds what each kind of modem needs at layer 2 and below.
 
-Status: experimental. Tested on air with one kind of modem only, the Ebyte E220-900T22S(JP) (LoRa).
+Status: experimental. One modem is supported so far: the Ebyte E220-900T22S(JP), LoRa.
 
 ## Build
 
@@ -41,14 +41,17 @@ nmcli connection up lora0
 Then attach the modem, and ping the other side:
 
 ```sh
-target/release/pipeattach /dev/ttyUSB0 lora0
+target/release/pipeattach /dev/ttyUSB0 lora0 --modem e220
 ```
 
 Your user needs access to the serial port, which on many systems means being in the group `dialout` or `uucp`.
 
-| Option | What for |
+| `--modem` | |
 |---|---|
-| `--prefix HEX` | Bytes the modem wants before every packet. For an E220 with fixed addressing, `ffff00` means everyone, on channel 0 |
+| `kiss` (default) | Any radio that speaks KISS. Nothing is added |
+| `e220` | Ebyte E220-900T22S(JP) with fixed addressing, SF9/125 kHz, channel 0. Sends to everyone |
+
+`--ipv6` also passes IPv6.
 | `--wait MS` | After a write, write nothing more until an answer comes or this time has passed. For modems that lose packets when written to at the wrong moment |
 | `--ipv6` | Also pass IPv6 |
 
@@ -64,7 +67,7 @@ install -Dm644 systemd/pipeattach@.service ~/.config/systemd/user/pipeattach@.se
 mkdir -p ~/.config/pipeattach
 cat > ~/.config/pipeattach/lora0.conf <<'EOF'
 PORT=/dev/serial/by-id/usb-...
-OPTIONS=--prefix ffff00 --wait 2400
+OPTIONS=--modem e220
 EOF
 systemctl --user daemon-reload
 systemctl --user start pipeattach@lora0
@@ -73,18 +76,22 @@ journalctl --user -u pipeattach@lora0 -f
 
 ## Compatibility
 
-Without `--prefix`, pipeattach is meant to talk to a stock tncattach on the other side, and to any radio that speaks KISS. The first was checked over a simulated serial line, the second not yet.
+As `kiss`, pipeattach is meant to talk to a stock tncattach on the other side, and to any radio that speaks KISS. The first was checked over a simulated serial line, the second not yet.
 
-With `--prefix`, a stock tncattach can only answer if its modem is in transparent mode, since tncattach cannot send the prefix.
+As `e220`, a stock tncattach can only answer if its modem is in transparent mode, since tncattach cannot send the address that fixed addressing needs.
+
+## Adding a modem
+
+Layer 3 and above belong to Linux. What a modem needs below that goes into its own file in [`src/modem/`](src/modem): [`e220.rs`](src/modem/e220.rs) is the example. Features come from measurements on the real modem, not from its data sheet alone.
 
 ## Why each adjustment exists
 
-An adjustment is added only after a measurement showed the need. Each row was seen on real modems.
+An adjustment is added only after a measurement showed the need. All of these were seen on the E220.
 
 | What went wrong | What was added |
 |---|---|
-| The modem expects an address before each packet | `--prefix` |
-| Linux resends TCP after 1 s, while a round trip takes about 1.4 s. Resends and answers collided | `--wait` |
+| The modem expects an address before each packet | The address goes in front |
+| Linux resends TCP after 1 s, while a round trip takes about 1.4 s. Resends and answers collided | After a write, nothing more is written until an answer came or 2.4 s passed |
 | mDNS kept the channel busy | Multicast is dropped |
 | The modem adds a signal strength byte after each packet. It was taken for an answer, so two packets were written at once and the second was cut off | Bytes arriving within 50 ms of a write don't count as an answer |
 
@@ -93,7 +100,7 @@ Time to send 600 bytes over TCP and get a short answer, with two E220 in one roo
 | | Finished after | Resent |
 |---|---|---|
 | No adjustments | 53.5 s | 984 bytes |
-| `--wait`, multicast dropped | 35.8, 39.0 s | 1072, 836 bytes |
+| Waiting, multicast dropped | 35.8, 39.0 s | 1072, 836 bytes |
 | All of the above | 21.2, 26.2, 21.3, 33.7 s; one more run was stopped at 28 s | 246–482 bytes |
 
 These are few trials, not a benchmark.
@@ -101,7 +108,7 @@ These are few trials, not a benchmark.
 ## Open questions
 
 - **Queue length.** The runs above used a queue of 5 packets, which Linux overflows. With 50, resends almost vanished (0–10 bytes), but over five runs the time to connect grew from 1.4 to 19 s, so transfers did not get faster.
-- **One-way traffic** gets no answer, so with `--wait` every packet waits the full time.
+- **One-way traffic** gets no answer, so on an E220 every packet waits the full 2.4 s.
 - **Other modems.** Until it runs on other kinds of radio, "any serial radio" is a goal and not a claim.
 
 The experiments behind this are in [lora-e220](https://github.com/ikegam/lora-e220) (Japanese).
