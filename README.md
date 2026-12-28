@@ -22,7 +22,17 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 
 The kind of modem is not detected, since the USB chip doesn't name the modem behind it. If the modem doesn't answer as an E220 at the start, a warning is logged.
 
-To add a modem, add a file to [`src/modem/`](src/modem), like [`e220.rs`](src/modem/e220.rs). Base it on measurements, not on the data sheet alone.
+It also saves air time, with code from `e220 net` in lora-e220:
+
+- IPv4 headers are shortened, and IPv6 is compressed as 6LoWPAN (RFC 6282, RFC 4944). Long packets are cut into pieces with a CRC
+- A small `ping` becomes a packet of 16 bytes, and pipeattach on the other side answers it. A larger one, such as `ping -s 100`, tests all of IP
+- Answers to CoAP GETs are kept as long as CoAP allows, and TCP segments that were resent too early are dropped
+- A station that stays silent is reported as unreachable
+- `--ports 22,5683` closes all other TCP and UDP ports
+
+Station N needs the IPv4 address NET.N in a /24, the modem address N, and for IPv6 the address `fd0a:dc00:e220::ff:fe00:N`, with N in hexadecimal.
+
+To add a modem, add a file to [`src/modem/`](src/modem), like [`e220/`](src/modem/e220). Base it on measurements, not on the data sheet alone.
 
 ## Build and use
 
@@ -49,7 +59,7 @@ Attach the modem, then ping the other side:
 target/release/pipeattach /dev/ttyUSB0 lora0 --modem e220
 ```
 
-Multicast is always dropped, and IPv6 passes only with `--ipv6`. Nothing is encrypted: use ssh or the like. With a radio, follow the rules where you are.
+Multicast is dropped (but for `ping ff02::1` on the E220), and IPv6 passes only with `--ipv6`. Nothing is encrypted: use ssh or the like. With a radio, follow the rules where you are.
 
 To run it as a service:
 
@@ -62,7 +72,7 @@ systemctl --user daemon-reload
 systemctl --user start pipeattach@lora0
 ```
 
-Tests: `cargo test`, and `sh test/ping.sh` for ping and TCP over a simulated line (needs `socat`).
+Tests: `cargo test`; `sh test/ping.sh` for ping and TCP over a simulated line (needs `socat`); and `sh test/e220.sh` for two simulated E220 (also needs `ruby`).
 
 ## What had to be adjusted
 
@@ -71,7 +81,7 @@ Each of these was seen on the E220 before anything was added.
 | What went wrong | What was added |
 |---|---|
 | Linux resends TCP after 1 s, but a round trip takes 1.4 s. Resends and answers collided | After a write, wait for an answer, at most 2.4 s. Broadcasts don't wait |
-| IP and UDP headers and the KISS frame made a 13-byte message 48 bytes long | Between two addresses of one /24, what the other side can work out is left out: 22 bytes, and 0.36 s on air instead of 0.50 s (calculated). See [`short.rs`](src/modem/short.rs) |
+| IP and UDP headers and the KISS frame made a 13-byte message 48 bytes long | Between two addresses of one /24, what the other side can work out is left out: 22 bytes, and 0.36 s on air instead of 0.50 s (calculated). See [`short.rs`](src/modem/e220/short.rs) |
 | mDNS kept the channel busy | Multicast is dropped |
 | The signal strength byte was taken for an answer, so two packets ran together | Packets are read by their size |
 
