@@ -21,6 +21,8 @@ const LAST: u8 = 0x80;
 const MAX_PACKET: usize = 1500;
 /// Lowest port that programs get when they don't ask for one (Linux default).
 const FIRST_DYNAMIC_PORT: u16 = 32768;
+/// Packets that [`Repeats`] remembers.
+const MAX_RECENT: usize = 64;
 
 const ICMP: u8 = 1;
 const TCP: u8 = 6;
@@ -229,6 +231,9 @@ impl Repeats {
         self.recent.retain(|r| now_ms < r.3 + self.window_ms);
         let known = self.recent.iter().any(|r| (r.0, r.1, r.2) == (key, flags, packet.len()));
         if !known {
+            if self.recent.len() >= MAX_RECENT {
+                self.recent.remove(0);
+            }
             self.recent.push((key, flags, packet.len(), now_ms));
         }
         known

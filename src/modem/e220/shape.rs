@@ -35,6 +35,8 @@ const NO_L2_MS: u64 = 600_000;
 /// CoAP's default for how long an answer is good.
 const MAX_AGE_S: u32 = 60;
 const MAX_WAITING: usize = 8;
+/// For all stations together.
+const MAX_WAITING_ALL: usize = 64;
 const MAX_CACHED: usize = 64;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -143,6 +145,12 @@ impl Shaper {
         }
     }
 
+    /// Whether too much waits already.
+    fn full(&self) -> bool {
+        let waiting = self.peers.values().map(|p| p.pings.len() + p.parked.len()).sum::<usize>();
+        waiting + self.ready.len() >= MAX_WAITING_ALL
+    }
+
     fn peer(&mut self, station: u8) -> &mut Peer {
         self.peers.entry(station).or_insert_with(Peer::new)
     }
@@ -159,7 +167,7 @@ impl Shaper {
             return Some(Action::Answer(answer));
         }
         self.forget(to, &packet);
-        let seq = self.seq;
+        let (seq, full) = (self.seq, self.full());
         let peer = self.peer(to);
         let six = ip::is_ipv6(&packet);
         let ping = is_echo_request(&packet) == Some(true) && packet.len() <= if six { SMALL_PING + 20 } else { SMALL_PING };
@@ -170,6 +178,9 @@ impl Shaper {
             return unreachable(&packet, false).map(Action::Answer);
         }
         if ping {
+            if full {
+                return None;
+            }
             if peer.pings.len() < MAX_WAITING {
                 peer.pings.push(packet);
             }
@@ -186,6 +197,9 @@ impl Shaper {
         }
         // Ask first what it understands.
         if peer.unknown(t) && (peer.failed == 0 || six) {
+            if full {
+                return None;
+            }
             if peer.out == Out::No {
                 peer.out = Out::Ping(seq, None);
                 self.seq = seq.wrapping_add(1);
