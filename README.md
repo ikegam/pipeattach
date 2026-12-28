@@ -18,7 +18,7 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 | `e220` | Ebyte E220-900T22S(JP), LoRa, firmware 2.0 | Works on air. Experimental |
 | `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | Only tested on a simulated line |
 
-**`e220`** needs normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) sets this. It sends to everyone on channel 0, and logs the signal strength of each packet. Timing is for SF9/125 kHz.
+**`e220`** needs normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) sets this. It sends to everyone on channel 0, and logs the signal strength of each packet. Both sides need this version or later, since headers are shortened. Timing is for SF9/125 kHz.
 
 The kind of modem is not detected, since the USB chip doesn't name the modem behind it. If the modem doesn't answer as an E220 at the start, a warning is logged.
 
@@ -71,6 +71,7 @@ Each of these was seen on the E220 before anything was added.
 | What went wrong | What was added |
 |---|---|
 | Linux resends TCP after 1 s, but a round trip takes 1.4 s. Resends and answers collided | After a write, wait for an answer, at most 2.4 s. Broadcasts don't wait |
+| IP and UDP headers and the KISS frame made a 13-byte message 48 bytes long | Between two addresses of one /24, what the other side can work out is left out: 22 bytes, and 0.36 s on air instead of 0.50 s (calculated). See [`short.rs`](src/modem/short.rs) |
 | mDNS kept the channel busy | Multicast is dropped |
 | The signal strength byte was taken for an answer, so two packets ran together | Packets are read by their size |
 

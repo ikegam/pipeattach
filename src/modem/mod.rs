@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 mod e220;
+mod short;
 
 pub const NAMES: &str = "kiss|e220";
 
@@ -27,6 +28,12 @@ pub trait Modem {
     /// What the modem wants before each packet.
     fn prefix(&self) -> &'static [u8] {
         &[]
+    }
+    /// The first three bytes of the interface's own IPv4 address.
+    fn network(&mut self, _net: [u8; 3]) {}
+    /// A frame in a form of its own instead of KISS.
+    fn encode(&self, _frame: &[u8]) -> Option<Vec<u8>> {
+        None
     }
     /// How long the modem is busy with a packet of this many bytes. Nothing is
     /// written meanwhile.

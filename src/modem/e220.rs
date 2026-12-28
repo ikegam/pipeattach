@@ -5,7 +5,7 @@
 //! It hands over a packet as: size, destination (2 bytes), data, RSSI,
 //! checksum. The size counts what follows it; all bytes XOR to 0.
 
-use super::Modem;
+use super::{short, Modem};
 use std::time::{Duration, Instant};
 
 /// Reads the status registers A0 to A4: three of Strict Mode, the noise on the
@@ -19,6 +19,7 @@ pub struct E220 {
     packet: Vec<u8>,
     last: Option<Instant>,
     answered: bool,
+    net: Option<[u8; 3]>,
 }
 
 impl Modem for E220 {
@@ -31,6 +32,12 @@ impl Modem for E220 {
     /// Address ffff, which is everyone, and channel 0.
     fn prefix(&self) -> &'static [u8] {
         &[0xff, 0xff, 0x00]
+    }
+    fn network(&mut self, net: [u8; 3]) {
+        self.net = Some(net);
+    }
+    fn encode(&self, frame: &[u8]) -> Option<Vec<u8>> {
+        short::shorten(frame, self.net?)
     }
     /// Time on air at SF9/125 kHz, by a formula that was checked against the
     /// modem, plus up to 0.1 s of waiting for a free channel, and some room.
@@ -73,9 +80,12 @@ impl Modem for E220 {
             let (data, rssi) = (&body[2..body.len() - 1], body[body.len() - 1]);
             // 0 comes when the sender is too close to measure.
             let level = if rssi == 0 { "very strong".into() } else { format!("{} dBm", dbm(rssi)) };
+            let long = self.net.and_then(|net| short::lengthen(data, net)).map(|frame| short::kiss(&frame));
+            let on_air = data.len();
+            let data = long.as_deref().unwrap_or(data);
             // The start, enough for IP and what is right above it.
             let start: String = data.iter().take(48).map(|b| format!("{b:02x}")).collect();
-            println!("rx: {} bytes, {level}, {start}", data.len());
+            println!("rx: {on_air} bytes, {level}, {start}");
             kiss(data);
             ended = true;
         }

@@ -68,6 +68,9 @@ fn run() -> io::Result<()> {
         return Err(usage());
     }
     let mut tun = open_tun(names.get(1).map_or("lora0", |s| s))?;
+    if let Some(net) = network(names.get(1).map_or("lora0", |s| s)) {
+        modem.network(net);
+    }
     let path = CString::new(names[0].as_str())?;
     let port = unsafe { open_port(path.as_ptr()) }; // ends the program if it fails
     if !unsafe { setup_port(port, BAUD) } {
@@ -108,14 +111,18 @@ fn run() -> io::Result<()> {
         if fds[0].revents != 0 {
             let n = tun.read(&mut buffer)?;
             if wanted(&buffer[..n], ipv6) {
-                let len = check(unsafe { kiss_write_frame(kiss_out.as_raw_fd(), buffer.as_ptr(), n as c_int) })?;
                 let mut packet = modem.prefix().to_vec();
                 let start = packet.len();
-                packet.resize(start + len as usize, 0);
-                framed.read_exact(&mut packet[start..])?;
+                if let Some(short) = modem.encode(&buffer[..n]) {
+                    packet.extend(short);
+                } else {
+                    let len = check(unsafe { kiss_write_frame(kiss_out.as_raw_fd(), buffer.as_ptr(), n as c_int) })?;
+                    packet.resize(start + len as usize, 0);
+                    framed.read_exact(&mut packet[start..])?;
+                }
                 port_out.write_all(&packet)?;
                 let written = Instant::now();
-                busy_until = written + modem.busy(len as usize);
+                busy_until = written + modem.busy(packet.len() - start);
                 quiet_until = if one_way(&buffer[..n]) { busy_until } else { busy_until.max(written + modem.wait()) };
             }
         }
@@ -154,6 +161,19 @@ fn open_tun(name: &str) -> io::Result<File> {
     request.ifr_ifru.ifru_flags = libc::IFF_TUN as i16;
     check(unsafe { libc::ioctl(file.as_raw_fd(), libc::TUNSETIFF as _, &mut request) })?;
     Ok(file)
+}
+
+/// The first three bytes of the interface's IPv4 address, if it has one.
+fn network(name: &str) -> Option<[u8; 3]> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
+    for (to, from) in request.ifr_name.iter_mut().take(libc::IFNAMSIZ - 1).zip(name.bytes()) {
+        *to = from as c_char;
+    }
+    check(unsafe { libc::ioctl(socket.as_raw_fd(), libc::SIOCGIFADDR as _, &mut request) }).ok()?;
+    // Port, then the address.
+    let address = unsafe { request.ifr_ifru.ifru_addr.sa_data };
+    Some([address[2] as u8, address[3] as u8, address[4] as u8])
 }
 
 /// Not what the system tells to everyone by itself: mDNS alone would fill the
