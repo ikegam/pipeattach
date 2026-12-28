@@ -2,7 +2,7 @@
 
 Attach a serial modem to Linux as an ordinary network interface. No root, no daemon code, no new protocol.
 
-![Two stacks side by side, Linux and ESP32. Both have programs, TCP, UDP and ICMP over IP, lora0, tncattach's KISS framing, the adjustments for each modem, a serial driver and the serial modem. The KISS framing and the adjustments are the same source files on both](doc/overview.svg)
+![Three stacks: Linux, ESP32 and a web app. Each has programs, IP with what is above it, tncattach's KISS framing, the adjustments for each modem, a way to the serial port, and the serial modem. The KISS framing and the adjustments are the same source files on all three](doc/overview.svg)
 
 pipeattach connects proven parts and adds only the slack needed where they don't quite fit. Only the red part is new.
 
@@ -13,9 +13,9 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 
 The same source files are meant to serve Linux and firmware, without a fork or a copy. So all that a modem needs is a `no_std` library that is given bytes and the time, and does no input or output itself. The Linux program around it is one file, [`main.rs`](src/main.rs).
 
-The same library also runs in a browser, as WebAssembly: the [phone page](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem over WebUSB with it.
+The same library also runs in a browser, as WebAssembly: the [web app](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem from a phone with it. A page has no IP stack for this, so the app brings a small one, for UDP and ping only.
 
-**88% of the Linux program's code also goes into firmware as it is**: 1819 of 2075 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which firmware brings its own code.
+**88% of the Linux program's code also goes into firmware and the web app as it is**: 1819 of 2075 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which the others bring their own code.
 
 ## Supported modems
 
@@ -98,7 +98,7 @@ pipeattach = { git = "https://github.com/ikegam/pipeattach" }
 
 Outside Linux, cargo builds only the library, with tncattach's `KISS.c`, so it needs a C compiler for the target: set `CC_<target>` if cargo doesn't find it, and `CFLAGS_<target>=-mabi=ilp32f` for an ESP32-P4. You bring the serial port, a clock in ms, an IP stack and an allocator. The loop is at the top of [`lib.rs`](src/lib.rs): `next` gives bytes to write, `receive` takes what was read, `send` and `take` are for IP packets, and `wake` says how long to sleep. `KISS.c` writes to file descriptors; [`build.rs`](build.rs) gives its `write` another name, and [`kiss.rs`](src/kiss.rs) collects the bytes.
 
-The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. So far it starts on the Tab5 (ESP32-P4) and sends packets into lwIP, but it hasn't been used with a modem yet. The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
+The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. On the Tab5 (ESP32-P4) it has sent UDP beacons through an E220, which a PC and the web app received. Ping and TCP haven't been tried there yet. The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
 
 ## What had to be adjusted
 

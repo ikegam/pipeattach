@@ -1,4 +1,4 @@
-# Linux and ESP32 side by side, row by row. Drawn by `make figures`.
+# Linux, ESP32 and the web app, row by row. Drawn by `make figures`.
 # The widths have to add up to 900 in each row of a stack.
 style.fill: transparent
 classes: {
@@ -11,8 +11,9 @@ grid-columns: 1
 grid-gap: 16
 stacks: {
   label: ""
-  grid-rows: 1
-  vertical-gap: 0
+  grid-rows: 2
+  grid-columns: 2
+  vertical-gap: 40
   horizontal-gap: 60
   style: {stroke-width: 0; fill: transparent}
   linux: {
@@ -135,7 +136,70 @@ stacks: {
       }
     }
   }
+  web: {
+    label: ""
+    grid-columns: 1
+    grid-gap: 14
+    style: {stroke-width: 0; fill: transparent}
+    t: "Web app (phone, Chrome)" {width: 900; height: 50; style: {stroke-width: 0; fill: transparent; font-size: 32; bold: true; font-color: "#808080"}}
+    s: {
+      label: ""
+      grid-columns: 1
+      grid-gap: 0
+      style: {stroke-width: 0; fill: transparent}
+      apps: {
+        class: row
+        n: Web page {class: name}
+        beacon1: "beacon" {class: box; width: 230; style.fill: "#e8f1fb"}
+        text: "text (CoAP)" {class: box; width: 230; style.fill: "#e8f1fb"}
+        ping: "ping" {class: box; width: 250; style.fill: "#e8f1fb"}
+      }
+      idf: {
+        class: row
+        n: "Own small IP\n(ip.rs)" {class: name; height: 140}
+        body: {
+          class: col
+          l4: {
+            class: row
+            udp: "UDP" {class: box; width: 460; style.fill: "#e9f6ec"}
+            raw: "ICMP" {class: box; width: 250; style.fill: "#e9f6ec"}
+          }
+          ip: "IP" {class: box; style.fill: "#e9f6ec"}
+        }
+      }
+      glue: {
+        class: row
+        n: Web page {class: name}
+        b: "No interface: function calls in WebAssembly" {class: box; style.fill: "#e8f1fb"}
+      }
+      pipeattach: {
+        class: row
+        n: "pipeattach\n(library)" {class: name; height: 140; style.font-color: "#ff7a66"}
+        body: {
+          class: col
+          kiss: "KISS framing: tncattach's code" {class: box; style.fill: "#fff3dc"}
+          modems: {
+            class: row
+            e220: "Adjustments for the E220" {class: box; width: 430; style: {fill: "#c8371e"; font-color: "#ffffff"}}
+            next: "for another modem" {class: box; width: 280; style: {fill: "#ffffff"; stroke-dash: 4}}
+          }
+        }
+      }
+      driver: {
+        class: row
+        n: Browser {class: name}
+        b: "WebUSB (Android) or Web Serial (PC)" {class: box; style.fill: "#e9f6ec"}
+      }
+      radio: {
+        class: row
+        n: Hardware {class: name}
+        b: "Serial modem" {class: box; style.fill: "#f1ecf8"}
+      }
+    }
+  }
+  # Room for a fourth.
+  empty: "" {width: 900; height: 624; style: {stroke-width: 0; fill: transparent}}
 }
-note: "Yellow and red: the same source files on both, 88% of the Linux program's code" {
+note: "Yellow and red: the same source files on all three, 88% of the Linux program's code" {
   width: 1860; height: 56; style: {stroke-width: 0; fill: transparent; font-size: 28; bold: true; font-color: "#808080"}
 }
