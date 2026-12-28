@@ -11,6 +11,8 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 - **systemd** starts, restarts and logs it.
 - **pipeattach** moves the packets, and holds what each kind of modem needs at layer 2 and below.
 
+The same source files are meant to serve Linux and firmware, without a fork or a copy. So all that a modem needs is a `no_std` library that is given bytes and the time, and does no input or output itself. The Linux program around it is one file, [`main.rs`](src/main.rs).
+
 ## Supported modems
 
 | `--modem` | Modem | Status |
@@ -72,7 +74,17 @@ systemctl --user daemon-reload
 systemctl --user start pipeattach@lora0
 ```
 
-Tests: `cargo test`; `sh test/ping.sh` for ping and TCP over a simulated line (needs `socat`); and `sh test/e220.sh` for two simulated E220 (also needs `ruby`).
+Tests: `cargo test`, which also runs the library with a simulated clock; `sh test/ping.sh` for ping and TCP over a simulated line (needs `socat`); and `sh test/e220.sh` for two simulated E220 (also needs `ruby`).
+
+## Use in firmware
+
+```toml
+pipeattach = { git = "https://github.com/ikegam/pipeattach" }
+```
+
+Outside Linux, cargo builds only the library, without tncattach's C code. You bring the serial port, a clock in ms, an IP stack and an allocator. The loop is at the top of [`lib.rs`](src/lib.rs): `next` gives bytes to write, `receive` takes what was read, `send` and `take` are for IP packets, and `wake` says how long to sleep. tncattach's KISS.c writes to file descriptors, so firmware uses [`kiss.rs`](src/kiss.rs), which is tested against it.
+
+So far it has been built for `riscv32imafc-unknown-none-elf`, with about 50 KB of code, but not run on a microcontroller.
 
 ## What had to be adjusted
 
