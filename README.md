@@ -74,6 +74,13 @@ systemctl --user daemon-reload
 systemctl --user start pipeattach@lora0
 ```
 
+It ends when the modem is unplugged. To start it at login and whenever the modem is plugged in:
+
+```sh
+systemctl --user add-wants default.target pipeattach@lora0
+systemctl --user add-wants "$(systemd-escape -p --suffix=device /dev/serial/by-id/usb-...)" pipeattach@lora0
+```
+
 Tests: `cargo test`, which also runs the library with a simulated clock; `sh test/ping.sh` for ping and TCP over a simulated line (needs `socat`); and `sh test/e220.sh` for two simulated E220 (also needs `ruby`).
 
 ## Use in firmware

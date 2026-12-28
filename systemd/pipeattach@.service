@@ -6,6 +6,8 @@ StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=%h/.config/pipeattach/%i.conf
+# Without the modem it ends here, and is not tried again.
+ExecCondition=/usr/bin/test -e ${PORT}
 ExecStartPre=/usr/bin/nmcli --wait 10 connection up %i
 ExecStart=%h/.local/bin/pipeattach ${PORT} %i $OPTIONS
 ExecStopPost=-/usr/bin/nmcli --wait 10 connection down %i
