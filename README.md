@@ -1,8 +1,8 @@
 # pipeattach
 
-Attach a serial radio modem to Linux as an ordinary network interface. No root, no daemon code, no new protocol.
+Attach a serial modem to Linux as an ordinary network interface. No root, no daemon code, no new protocol.
 
-![A stack, from top to bottom: applications, Linux TCP/IP, pipeattach with lora0, tncattach's KISS framing and the adjustments for each modem, and the radio modem on a serial port](doc/overview.svg)
+![A stack, from top to bottom: applications, Linux TCP/IP, pipeattach with lora0, tncattach's KISS framing and the adjustments for each modem, and the serial modem](doc/overview.svg)
 
 pipeattach connects proven parts and adds only the slack needed where they don't quite fit. Only the red part is new.
 
@@ -16,11 +16,11 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 | `--modem` | Modem | Status |
 |---|---|---|
 | `e220` | Ebyte E220-900T22S(JP), LoRa, firmware 2.0 | Works on air. Experimental |
-| `kiss` (default) | Any radio that speaks KISS, or a stock tncattach on the other side | Only tested on a simulated line |
+| `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | Only tested on a simulated line |
 
 **`e220`** needs normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) sets this. It sends to everyone on channel 0, and logs the signal strength of each packet. Timing is for SF9/125 kHz.
 
-The kind of modem is not detected, since the USB chip doesn't name the radio behind it. If the modem doesn't answer as an E220 at the start, a warning is logged.
+The kind of modem is not detected, since the USB chip doesn't name the modem behind it. If the modem doesn't answer as an E220 at the start, a warning is logged.
 
 To add a modem, add a file to [`src/modem/`](src/modem), like [`e220.rs`](src/modem/e220.rs). Base it on measurements, not on the data sheet alone.
 
@@ -49,7 +49,7 @@ Attach the modem, then ping the other side:
 target/release/pipeattach /dev/ttyUSB0 lora0 --modem e220
 ```
 
-Multicast is always dropped, and IPv6 passes only with `--ipv6`. Nothing is encrypted: use ssh or the like. Follow the radio rules where you are.
+Multicast is always dropped, and IPv6 passes only with `--ipv6`. Nothing is encrypted: use ssh or the like. With a radio, follow the rules where you are.
 
 To run it as a service:
 

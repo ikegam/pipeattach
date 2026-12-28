@@ -1,7 +1,7 @@
 # pipeattach@lora0 runs the NetworkManager connection lora0 over a serial modem.
 # PORT and OPTIONS are in ~/.config/pipeattach/lora0.conf.
 [Unit]
-Description=IP over a serial radio (%i)
+Description=IP over a serial modem (%i)
 StartLimitIntervalSec=0
 
 [Service]

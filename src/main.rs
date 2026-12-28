@@ -1,5 +1,5 @@
-//! `pipeattach PORT [IFACE] [--modem NAME] [--ipv6]`: joins a serial radio and a TUN
-//! interface with tncattach's code, and speaks the same bytes on the air as tncattach.
+//! `pipeattach PORT [IFACE] [--modem NAME] [--ipv6]`: joins a serial modem and a TUN
+//! interface with tncattach's code, and speaks the same bytes as tncattach.
 //!
 //! The interface exists already and belongs to the user (NetworkManager makes
 //! it), so this needs no root. Address, MTU and "up" are set there too. Packets
@@ -103,7 +103,7 @@ fn run() -> io::Result<()> {
         let timeout = if quiet.is_zero() { -1 } else { quiet.as_millis() as c_int + 1 };
         check(unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) })?;
         if fds.iter().any(|f| f.revents & !libc::POLLIN != 0) {
-            return Err(io::Error::other("the radio or the interface is gone"));
+            return Err(io::Error::other("the modem or the interface is gone"));
         }
         if fds[0].revents != 0 {
             let n = tun.read(&mut buffer)?;
@@ -130,7 +130,7 @@ fn run() -> io::Result<()> {
 
 fn read_port(port: c_int, buffer: &mut [u8]) -> io::Result<usize> {
     match check(unsafe { libc::read(port, buffer.as_mut_ptr().cast(), buffer.len()) } as c_int)? {
-        0 => Err(io::Error::other("the radio is gone")),
+        0 => Err(io::Error::other("the modem is gone")),
         n => Ok(n as usize),
     }
 }
