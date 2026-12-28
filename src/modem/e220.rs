@@ -32,6 +32,12 @@ impl Modem for E220 {
     fn prefix(&self) -> &'static [u8] {
         &[0xff, 0xff, 0x00]
     }
+    /// Time on air at SF9/125 kHz, by a formula that was checked against the
+    /// modem, plus up to 0.1 s of waiting for a free channel, and some room.
+    fn busy(&self, bytes: usize) -> Duration {
+        let symbols = 47.25 + ((8 * bytes + 32) as f64 / 28.0).ceil() * 5.0;
+        Duration::from_secs_f64(symbols * 0.004096 + 0.2)
+    }
     /// It seems to lose what it is receiving when it is written to. A round
     /// trip takes 1.4 to 1.7 s.
     fn wait(&self) -> Duration {
@@ -86,6 +92,12 @@ mod tests {
         let mut got = Vec::new();
         let ended = modem.receive(bytes, &mut |b| got.extend_from_slice(b));
         (ended, got)
+    }
+
+    #[test]
+    fn time_on_air() {
+        let air = |n| E220::default().busy(n).as_millis() - 200;
+        assert_eq!((air(6), air(38)), (254, 439));
     }
 
     /// As it came from a real modem, very close.

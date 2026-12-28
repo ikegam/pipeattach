@@ -28,8 +28,13 @@ pub trait Modem {
     fn prefix(&self) -> &'static [u8] {
         &[]
     }
-    /// After a write, nothing more is written until a packet came or this time
-    /// passed. Zero: the modem can be written to at any time.
+    /// How long the modem is busy with a packet of this many bytes. Nothing is
+    /// written meanwhile.
+    fn busy(&self, _bytes: usize) -> Duration {
+        Duration::ZERO
+    }
+    /// After a packet that may be answered, nothing more is written until a
+    /// packet came or this time passed.
     fn wait(&self) -> Duration {
         Duration::ZERO
     }

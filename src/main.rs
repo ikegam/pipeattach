@@ -94,7 +94,7 @@ fn run() -> io::Result<()> {
         }
     }
     let mut quiet_until = Instant::now();
-    let mut written = Instant::now();
+    let mut busy_until = quiet_until;
     loop {
         let quiet = quiet_until.saturating_duration_since(Instant::now());
         let entry = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
@@ -114,15 +114,15 @@ fn run() -> io::Result<()> {
                 packet.resize(start + len as usize, 0);
                 framed.read_exact(&mut packet[start..])?;
                 port_out.write_all(&packet)?;
-                written = Instant::now();
-                quiet_until = written + modem.wait();
+                let written = Instant::now();
+                busy_until = written + modem.busy(len as usize);
+                quiet_until = if one_way(&buffer[..n]) { busy_until } else { busy_until.max(written + modem.wait()) };
             }
         }
         if fds[1].revents != 0 {
             let n = read_port(port, &mut buffer)?;
-            // What ends right after a write began before it, and is no answer.
-            if modem.receive(&buffer[..n], &mut to_kiss) && written.elapsed() > modem.pause() {
-                quiet_until = Instant::now() + modem.pause();
+            if modem.receive(&buffer[..n], &mut to_kiss) {
+                quiet_until = busy_until.max(Instant::now() + modem.pause());
             }
         }
     }
@@ -166,6 +166,12 @@ fn wanted(frame: &[u8], ipv6: bool) -> bool {
     }
 }
 
+/// To everyone, so that no answer is waited for. The netmask is not known here:
+/// where .255 is a computer, it only goes without the wait.
+fn one_way(frame: &[u8]) -> bool {
+    frame.get(PI).is_some_and(|b| b >> 4 == 4) && frame.get(PI + 19) == Some(&255)
+}
+
 fn check(result: c_int) -> io::Result<c_int> {
     if result < 0 { Err(io::Error::last_os_error()) } else { Ok(result) }
 }
@@ -192,6 +198,13 @@ mod tests {
         assert!(!wanted(&frame(6, &[0xfd, 0]), false));
         assert!(!wanted(&frame(6, &[0xff, 2]), true));
         assert!(!wanted(&[], true));
+    }
+
+    #[test]
+    fn broadcast_is_one_way() {
+        assert!(one_way(&frame(4, &[10, 9, 0, 255])));
+        assert!(!one_way(&frame(4, &[10, 9, 0, 1])));
+        assert!(!one_way(&frame(6, &[0xff; 16])));
     }
 
     #[test]
