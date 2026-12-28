@@ -14,5 +14,10 @@ libc = "0.2"
 # Reads and writes CoAP packets, to keep answers.
 coap-lite = { version = "0.13.3", default-features = false }
 
+# Not in tests/, next to the scripts.
+[[test]]
+name = "library"
+path = "test/library.rs"
+
 [build-dependencies]
 cc = "1"
