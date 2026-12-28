@@ -84,7 +84,7 @@ pipeattach = { git = "https://github.com/ikegam/pipeattach" }
 
 Outside Linux, cargo builds only the library, without tncattach's C code. You bring the serial port, a clock in ms, an IP stack and an allocator. The loop is at the top of [`lib.rs`](src/lib.rs): `next` gives bytes to write, `receive` takes what was read, `send` and `take` are for IP packets, and `wake` says how long to sleep. tncattach's KISS.c writes to file descriptors, so firmware uses [`kiss.rs`](src/kiss.rs), which is tested against it.
 
-So far it has been built for `riscv32imafc-unknown-none-elf`, with about 50 KB of code, but not run on a microcontroller.
+The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. So far that and a build for `riscv32imafc-unknown-none-elf` (about 50 KB of code) compile, but nothing has run on a microcontroller yet. On a small one, lower `Link::keep`.
 
 ## What had to be adjusted
 
