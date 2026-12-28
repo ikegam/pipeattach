@@ -49,7 +49,11 @@ Your user needs access to the serial port, which on many systems means being in 
 | `--modem` | |
 |---|---|
 | `kiss` (default) | Any radio that speaks KISS. Nothing is added |
-| `e220` | Ebyte E220-900T22S(JP) with fixed addressing, SF9/125 kHz, channel 0. Sends to everyone |
+| `e220` | Ebyte E220-900T22S(JP), firmware 2.0. Sends to everyone on channel 0 |
+
+The kind of modem is never guessed: the USB chip only names itself, not the radio behind it. As `e220`, pipeattach asks the modem one question at the start, which is not sent over the air, and logs a warning if the answer is missing. It also logs the size and signal strength of every packet received.
+
+The E220 must be set to normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum on received packets. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) does this. The timing was measured at SF9/125 kHz.
 
 `--ipv6` also passes IPv6.
 
@@ -89,7 +93,7 @@ An adjustment is added only after a measurement showed the need. All of these we
 | The modem expects an address before each packet | The address goes in front |
 | Linux resends TCP after 1 s, while a round trip takes about 1.4 s. Resends and answers collided | After a write, nothing more is written until an answer came or 2.4 s passed |
 | mDNS kept the channel busy | Multicast is dropped |
-| The modem adds a signal strength byte after each packet. It was taken for an answer, so two packets were written at once and the second was cut off | Bytes arriving within 50 ms of a write don't count as an answer |
+| The modem adds a signal strength byte after each packet. It was taken for an answer, so two packets were written at once and the second was cut off | Packets are now read by the size that the modem puts in front, so their end is known |
 
 Time to send 600 bytes over TCP and get a short answer, with two E220 in one room at SF9/125 kHz, MSS 130:
 
@@ -97,7 +101,7 @@ Time to send 600 bytes over TCP and get a short answer, with two E220 in one roo
 |---|---|---|
 | No adjustments | 53.5 s | 984 bytes |
 | Waiting, multicast dropped | 35.8, 39.0 s | 1072, 836 bytes |
-| All of the above | 21.2, 26.2, 21.3, 33.7 s; one more run was stopped at 28 s | 246–482 bytes |
+| All of the above, before packets were read by size | 21.2, 26.2, 21.3, 33.7 s; one more run was stopped at 28 s | 246–482 bytes |
 
 These are few trials, not a benchmark.
 

@@ -1,28 +1,50 @@
 //! Layer 2 and below, one file per kind of modem. What every modem shares
-//! stays in main.rs. To add a modem: a file here, and a line in `ALL`.
+//! stays in main.rs. To add a modem: a file here, a name, and a line in `find`.
 
 use std::time::Duration;
 
 mod e220;
 
-pub struct Modem {
-    pub name: &'static str,
+pub const NAMES: &str = "kiss|e220";
+
+pub fn find(name: &str) -> Option<Box<dyn Modem>> {
+    match name {
+        "kiss" => Some(Box::new(Kiss)),
+        "e220" => Some(Box::<e220::E220>::default()),
+        _ => None,
+    }
+}
+
+/// The defaults are for a modem that needs nothing but KISS.
+pub trait Modem {
+    /// A question that only this kind of modem answers, asked once at the start.
+    fn question(&self) -> Option<&'static [u8]> {
+        None
+    }
+    fn answered(&self) -> bool {
+        true
+    }
     /// What the modem wants before each packet.
-    pub prefix: &'static [u8],
-    /// After a write, nothing more is written until an answer came or this time
+    fn prefix(&self) -> &'static [u8] {
+        &[]
+    }
+    /// After a write, nothing more is written until a packet came or this time
     /// passed. Zero: the modem can be written to at any time.
-    pub wait: Duration,
-    /// Bytes that arrive this soon after a write are the end of an earlier
-    /// packet, not an answer. After an answer, the next write waits as long.
-    pub tail: Duration,
+    fn wait(&self) -> Duration {
+        Duration::ZERO
+    }
+    /// Pause between the end of a received packet and the next write.
+    fn pause(&self) -> Duration {
+        Duration::ZERO
+    }
+    /// Takes bytes from the modem and passes on those that are KISS. True if a
+    /// packet ended.
+    fn receive(&mut self, bytes: &[u8], kiss: &mut dyn FnMut(&[u8])) -> bool {
+        kiss(bytes);
+        false
+    }
 }
 
-/// Any modem that speaks KISS and needs nothing else.
-const KISS: Modem = Modem { name: "kiss", prefix: &[], wait: Duration::ZERO, tail: Duration::ZERO };
-
-/// The first is the default.
-pub const ALL: &[Modem] = &[KISS, e220::MODEM];
-
-pub fn find(name: &str) -> Option<&'static Modem> {
-    ALL.iter().find(|m| m.name == name)
-}
+/// Any modem that speaks KISS.
+pub struct Kiss;
+impl Modem for Kiss {}

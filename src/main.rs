@@ -15,7 +15,7 @@ use std::ffi::{c_char, c_int, CString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const BAUD: c_int = 115_200;
 /// tncattach's MTU_MAX.
@@ -53,9 +53,8 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
-    let names_of_modems = modem::ALL.iter().map(|m| m.name).collect::<Vec<_>>().join("|");
-    let usage = || io::Error::other(format!("usage: pipeattach PORT [IFACE] [--modem {names_of_modems}] [--ipv6]"));
-    let (mut names, mut modem, mut ipv6) = (Vec::new(), &modem::ALL[0], false);
+    let usage = || io::Error::other(format!("usage: pipeattach PORT [IFACE] [--modem {}] [--ipv6]", modem::NAMES));
+    let (mut names, mut modem, mut ipv6) = (Vec::new(), Box::new(modem::Kiss) as Box<dyn modem::Modem>, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -80,6 +79,20 @@ fn run() -> io::Result<()> {
     unsafe { globals::attached_if = tun.as_raw_fd() };
 
     let mut buffer = [0u8; BUFFER];
+    if let Some(question) = modem.question() {
+        port_out.write_all(question)?;
+        let end = Instant::now() + Duration::from_secs(1);
+        while !modem.answered() && Instant::now() < end {
+            let mut fd = libc::pollfd { fd: port, events: libc::POLLIN, revents: 0 };
+            if check(unsafe { libc::poll(&mut fd, 1, 100) })? > 0 {
+                let n = read_port(port, &mut buffer)?;
+                modem.receive(&buffer[..n], &mut to_kiss);
+            }
+        }
+        if !modem.answered() {
+            println!("modem: no answer. Is it the right --modem, with the right settings?");
+        }
+    }
     let mut quiet_until = Instant::now();
     let mut written = Instant::now();
     loop {
@@ -96,28 +109,35 @@ fn run() -> io::Result<()> {
             let n = tun.read(&mut buffer)?;
             if wanted(&buffer[..n], ipv6) {
                 let len = check(unsafe { kiss_write_frame(kiss_out.as_raw_fd(), buffer.as_ptr(), n as c_int) })?;
-                let mut packet = modem.prefix.to_vec();
-                packet.resize(modem.prefix.len() + len as usize, 0);
-                framed.read_exact(&mut packet[modem.prefix.len()..])?;
+                let mut packet = modem.prefix().to_vec();
+                let start = packet.len();
+                packet.resize(start + len as usize, 0);
+                framed.read_exact(&mut packet[start..])?;
                 port_out.write_all(&packet)?;
                 written = Instant::now();
-                quiet_until = written + modem.wait;
+                quiet_until = written + modem.wait();
             }
         }
         if fds[1].revents != 0 {
-            let n = check(unsafe { libc::read(port, buffer.as_mut_ptr().cast(), buffer.len()) } as c_int)?;
-            if n == 0 {
-                return Err(io::Error::other("the radio is gone"));
+            let n = read_port(port, &mut buffer)?;
+            // What ends right after a write began before it, and is no answer.
+            if modem.receive(&buffer[..n], &mut to_kiss) && written.elapsed() > modem.pause() {
+                quiet_until = Instant::now() + modem.pause();
             }
-            // An answer, whose last bytes may still be on their way. What comes right
-            // after a write is the end of an earlier packet instead.
-            if !modem.wait.is_zero() && written.elapsed() > modem.tail {
-                quiet_until = Instant::now() + modem.tail;
-            }
-            // Whole frames go to the interface from inside KISS.c.
-            buffer[..n as usize].iter().for_each(|b| unsafe { kiss_serial_read(*b) });
         }
     }
+}
+
+fn read_port(port: c_int, buffer: &mut [u8]) -> io::Result<usize> {
+    match check(unsafe { libc::read(port, buffer.as_mut_ptr().cast(), buffer.len()) } as c_int)? {
+        0 => Err(io::Error::other("the radio is gone")),
+        n => Ok(n as usize),
+    }
+}
+
+/// Whole frames go to the interface from inside KISS.c.
+fn to_kiss(bytes: &[u8]) {
+    bytes.iter().for_each(|b| unsafe { kiss_serial_read(*b) });
 }
 
 /// Attaches to an existing TUN interface, with the 4 bytes that tncattach has.
@@ -176,8 +196,7 @@ mod tests {
 
     #[test]
     fn modems_are_found_by_name() {
-        assert_eq!(modem::ALL[0].name, "kiss");
-        assert_eq!(modem::find("e220").unwrap().prefix, [0xff, 0xff, 0]);
+        assert!(modem::NAMES.split('|').all(|n| modem::find(n).is_some()));
         assert!(modem::find("e22").is_none());
     }
 }
