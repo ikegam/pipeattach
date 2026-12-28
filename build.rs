@@ -1,5 +1,5 @@
 // tncattach's files, unchanged. TAP.c and tncattach.c stay out: they need root.
-// Serial.c is for Linux; firmware has its own driver.
+// Serial.c is for Linux; firmware and web pages have their own ways.
 fn main() {
     println!("cargo:rerun-if-changed=tncattach");
     println!("cargo:rerun-if-changed=src/include");
@@ -13,8 +13,10 @@ fn main() {
     }
     if linux {
         c.clone().file("tncattach/Serial.c").compile("tncattach_serial");
+    } else if std::env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|f| f == "wasm") {
+        c.include("src/include/wasm");
     } else {
-        c.include("src/include").pic(false);
+        c.include("src/include/firmware").pic(false);
     }
     // KISS.c writes to files. Here that goes to a function instead.
     c.define("write", "pipeattach_write").file("tncattach/KISS.c").compile("tncattach_kiss");

@@ -13,6 +13,8 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 
 The same source files are meant to serve Linux and firmware, without a fork or a copy. So all that a modem needs is a `no_std` library that is given bytes and the time, and does no input or output itself. The Linux program around it is one file, [`main.rs`](src/main.rs).
 
+The same library also runs in a browser, as WebAssembly: the [phone page](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem over WebUSB with it.
+
 **88% of the Linux program's code also goes into firmware as it is**: 1819 of 2075 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which firmware brings its own code.
 
 ## Supported modems
