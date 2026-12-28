@@ -106,15 +106,20 @@ Each of these was seen on the E220 before anything was added.
 | IP and UDP headers and the KISS frame made a 13-byte message 48 bytes long | Between two addresses of one /24, what the other side can work out is left out: 22 bytes, and 0.36 s on air instead of 0.50 s (calculated). See [`short.rs`](src/modem/e220/short.rs) |
 | mDNS kept the channel busy | Multicast is dropped |
 | The signal strength byte was taken for an answer, so two packets ran together | Packets are read by their size |
+| With `BindsTo=` on the device, the service stayed stuck after the modem was unplugged and plugged in again | `ExecCondition=` ends it quietly without a device, and the device starts it |
 
-600 bytes over TCP and a short answer, two E220 in one room:
+Measured with two E220 in one room, SF9/125 kHz:
 
-| | Finished after | Resent |
+| | `ping` (56 bytes) | 600 bytes over TCP |
 |---|---|---|
-| No adjustments | 53.5 s | 984 bytes |
-| An earlier version, 4 of 5 runs | 21–34 s | 246–482 bytes |
+| No adjustments, IPv4 | 1.67 s | 53.5 s, of it 984 bytes resent |
+| Only waiting and dropping multicast, IPv4 | | 35.8 s, 39.0 s |
+| Present version, IPv4 | 0.86 s | 9.9 s, 10.9 s |
+| Present version, IPv6 | 0.87 s | 9.4 s, 13.8 s |
 
-The fifth run was stopped at 28 s. The present version has not been measured on air yet. Linux still resends too early, and a longer interface queue did not make it faster. The experiments are in [lora-e220](https://github.com/ikegam/lora-e220) (Japanese).
+These are single runs, not averages, and the first two rows include a short answer. The program was the same on both sides, on aarch64 and x86_64.
+
+What still goes wrong: a modem that sends can't hear. While the other side sent a beacon every 2 s, TCP over IPv4 delivered nothing in 35 s. The experiments are in [lora-e220](https://github.com/ikegam/lora-e220) (Japanese).
 
 ## License
 
