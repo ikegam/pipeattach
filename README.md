@@ -11,18 +11,21 @@ pipeattach connects proven parts and adds only the slack needed where they don't
 - **systemd** starts, restarts and logs it.
 - **pipeattach** moves the packets, and holds what each kind of modem needs at layer 2 and below.
 
-The same source files are meant to serve Linux and firmware, without a fork or a copy. So all that a modem needs is a `no_std` library that is given bytes and the time, and does no input or output itself. The Linux program around it is one file, [`main.rs`](src/main.rs).
+The same source files are meant to serve Linux and firmware, without a fork or a copy. So all that a modem needs is a `no_std` library that is given bytes and the time, and does no input or output itself. The Linux program around it is two small files, [`main.rs`](src/main.rs) and [`port.rs`](src/port.rs).
 
 The same library also runs in a browser, as WebAssembly: the [web app](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem from a phone with it. A page has no IP stack for this, so the app brings a small one, for UDP and ping only.
 
-**88% of the Linux program's code also goes into firmware and the web app as it is**: 1875 of 2131 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which the others bring their own code.
+**86% of the Linux program's code also goes into firmware and the web app as it is**: 1911 of 2226 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's ways to the modem and its TUN interface, for which the others bring their own code.
 
 ## Supported modems
 
 | `--modem` | Modem | Status |
 |---|---|---|
 | `e220` | Ebyte E220-900T22S(JP), LoRa, firmware 2.0 | Works on air. Experimental |
-| `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | Works with [Dire Wolf](https://github.com/wb2osz/direwolf), a software modem, over silent audio lines: 45 of 45 TCP transfers, 20 of them with a stock tncattach on one side. No radio tried yet |
+| `modem73` | [MODEM73](https://github.com/RFnexus/modem73), a software modem for sound (OFDM) | Works. From a loudspeaker to a microphone, `ping` was answered 4 of 4 times; TCP was tried over a silent line only: 4 of 4 |
+| `direwolf` | [Dire Wolf](https://github.com/wb2osz/direwolf), a software modem for packet radio | Works over silent audio lines: 45 of 45 TCP transfers, 20 of them with a stock tncattach on one side. From a loudspeaker to a microphone nothing was decoded. No radio tried yet |
+| `bluetooth` | Bluetooth's serial port (RFCOMM) between two paired computers | `ping` in 40 ms, 100 kB over TCP in 1.5 to 1.9 s. Measured with `socat` as the serial port; pipeattach's own connection was only tried up to connecting |
+| `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | `direwolf` and `bluetooth` are the same as this, since nothing more was needed |
 
 **`e220`** needs normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) sets this. It sends to everyone on channel 0, and logs the signal strength of each packet. Both sides need this version or later, since headers are shortened. Timing is for SF9/125 kHz.
 
@@ -39,6 +42,17 @@ It also saves air time, with code from `e220 net` in lora-e220:
 Station N needs the IPv4 address NET.N in a /24, the modem address N, and for IPv6 the address `fd0a:dc00:e220::ff:fe00:N`, with N in hexadecimal.
 
 To add a modem, add a file to [`src/modem/`](src/modem), like [`e220/`](src/modem/e220). Base it on measurements, not on the data sheet alone.
+
+The port is one of these:
+
+| PORT | |
+|---|---|
+| `/dev/ttyUSB0` | A serial port |
+| `tcp:127.0.0.1:8001` | A software modem's KISS port |
+| `bluetooth:02:00:00:00:00:01` | The other computer's address. With `/N` at the end, RFCOMM channel N instead of 22 |
+| `bluetooth:listen` | Waits for the other computer. Any paired device may connect; the link is encrypted |
+
+**`modem73`** needs an MTU that fits its frames, or it cuts packets off without a word: its payload size less 6, such as 250 for QAM16 short. Its own random wait for a free channel takes seconds, so between two computers `--no-csma` is faster.
 
 ## Build and use
 
@@ -65,7 +79,7 @@ Attach the modem, then ping the other side:
 target/release/pipeattach /dev/ttyUSB0 lora0 --modem e220
 ```
 
-Multicast is dropped (but for `ping ff02::1` on the E220), and IPv6 passes only with `--ipv6`. Nothing is encrypted: use ssh or the like. With a radio, follow the rules where you are.
+Multicast is dropped (but for `ping ff02::1` on the E220), and IPv6 passes only with `--ipv6`. pipeattach encrypts nothing: use ssh or the like. With a radio, follow the rules where you are.
 
 To run it as a service:
 
@@ -101,6 +115,8 @@ Outside Linux, cargo builds only the library, with tncattach's `KISS.c`, so it n
 The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. On the Tab5 (ESP32-P4) it has sent UDP beacons through an E220, which a PC and the web app received. A PC has pinged it (4 of 6 answered, 0.86 s at best) and sent it 600 bytes over TCP (4 of 5 arrived, 19 to 37 s), before both sides had the last two fixes below. The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
 
 ## What had to be adjusted
+
+MODEM73 had the first problem below as well. It takes the same two remedies: wait for an answer, and drop early resends, with the E220's code. With them 600 bytes over TCP took 29 s in 4 of 4 runs. As plain KISS, none of 4 arrived within 90 s.
 
 Each of these was seen on the E220 before anything was added.
 

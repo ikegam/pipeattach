@@ -6,15 +6,19 @@ use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use core::fmt;
 
 mod e220;
+mod modem73;
 
 /// See [`Modem::keep`].
 const KEEP: usize = 64;
 
-pub const NAMES: &str = "kiss|e220";
+pub const NAMES: &str = "kiss|e220|direwolf|modem73|bluetooth";
 
 pub fn find(name: &str, seed: u16) -> Option<Box<dyn Modem>> {
     match name {
-        "kiss" => Some(Box::<Kiss>::default()),
+        // These need nothing but KISS so far. Dire Wolf waits for a free channel
+        // itself, and Bluetooth's RFCOMM loses nothing.
+        "kiss" | "direwolf" | "bluetooth" => Some(Box::<Kiss>::default()),
+        "modem73" => Some(Box::<modem73::Modem73>::default()),
         "e220" => Some(Box::new(e220::E220::new(seed))),
         _ => None,
     }

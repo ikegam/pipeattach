@@ -10,21 +10,17 @@
 //!
 //! Any error ends the program: systemd starts it again.
 
+mod port;
+
 use pipeattach::{kiss, wanted, Interface, Link, NAMES};
 use std::ffi::{c_char, c_int, CString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::AsRawFd;
 use std::time::{Instant, UNIX_EPOCH};
 
-const BAUD: c_int = 115_200;
 /// tncattach's MTU_MAX.
 const BUFFER: usize = 1522;
-
-extern "C" {
-    fn open_port(port: *const c_char) -> c_int;
-    fn setup_port(fd: c_int, speed: c_int) -> bool;
-}
 
 fn main() {
     if let Err(e) = run() {
@@ -53,6 +49,9 @@ fn run() -> io::Result<()> {
     if names.is_empty() || names.len() > 2 {
         return Err(usage());
     }
+    // First, so that the interface has a carrier only while the modem is there.
+    let mut port_out = port::open(&names[0])?;
+    let port = port_out.as_raw_fd();
     let mut tun = open_tun(names.get(1).map_or("lora0", |s| s))?;
     match address(names.get(1).map_or("lora0", |s| s)) {
         Some(address) => {
@@ -63,12 +62,6 @@ fn run() -> io::Result<()> {
         None if ports.is_some() => return Err(io::Error::other("--ports needs an IPv4 address on the interface")),
         None => {}
     }
-    let path = CString::new(names[0].as_str())?;
-    let port = unsafe { open_port(path.as_ptr()) }; // ends the program if it fails
-    if !unsafe { setup_port(port, BAUD) } {
-        return Err(io::Error::other("cannot set up the serial port"));
-    }
-    let mut port_out = unsafe { File::from_raw_fd(check(libc::dup(port))?) };
     let mut decoder = kiss::Decoder::default();
 
     let mut buffer = [0u8; BUFFER];

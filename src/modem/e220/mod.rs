@@ -14,7 +14,7 @@
 //!   here what need not go out
 //! - all else as KISS
 
-mod ip;
+pub(super) mod ip;
 mod ping;
 mod shape;
 mod short;
