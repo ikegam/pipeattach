@@ -24,7 +24,7 @@ The same library also runs in a browser, as WebAssembly: the [web app](https://i
 | `e220` | Ebyte E220-900T22S(JP), LoRa, firmware 2.0 | Works on air. Experimental |
 | `modem73` | [MODEM73](https://github.com/RFnexus/modem73), a software modem for sound (OFDM) | Works. From a loudspeaker to a microphone, `ping` was answered 4 of 4 times; TCP was tried over a silent line only: 4 of 4 |
 | `direwolf` | [Dire Wolf](https://github.com/wb2osz/direwolf), a software modem for packet radio | Works over silent audio lines: 45 of 45 TCP transfers, 20 of them with a stock tncattach on one side. From a loudspeaker to a microphone nothing was decoded. No radio tried yet |
-| `bluetooth` | Bluetooth's serial port (RFCOMM) between two paired computers | `ping` in 40 ms, 100 kB over TCP in 1.5 to 1.9 s. Measured with `socat` as the serial port; pipeattach's own connection was only tried up to connecting |
+| `bluetooth` | Bluetooth's serial port (RFCOMM) between two paired computers | `ping` in 40 ms, IPv4 and IPv6; 1 MB through ssh in 23 to 25 s, 3 of 3. Comes back by itself after a crash |
 | `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | `direwolf` and `bluetooth` are the same as this, since nothing more was needed |
 
 **`e220`** needs normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) sets this. It sends to everyone on channel 0, and logs the signal strength of each packet. Both sides need this version or later, since headers are shortened. Timing is for SF9/125 kHz.
