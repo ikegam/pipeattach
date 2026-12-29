@@ -54,6 +54,8 @@ The port is one of these:
 
 **`modem73`** needs an MTU that fits its frames, or it cuts packets off without a word: its payload size less 6, such as 250 for QAM16 short. Its own random wait for a free channel takes seconds, so between two computers `--no-csma` is faster.
 
+**`bluetooth`** joins exactly two computers, like a cable: one listens, the other connects. For more, use one interface for each pair and let Linux route. If all you want is IP over Bluetooth, Linux already has PAN, which also joins several. This is for when there is only a serial line.
+
 ## Build and use
 
 You need Rust, a C compiler, and access to the serial port (often the group `dialout` or `uucp`).
