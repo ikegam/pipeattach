@@ -22,7 +22,7 @@ The same library also runs in a browser, as WebAssembly: the [web app](https://i
 | `--modem` | Modem | Status |
 |---|---|---|
 | `e220` | Ebyte E220-900T22S(JP), LoRa, firmware 2.0 | Works on air. Experimental |
-| `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | Only tested on a simulated line |
+| `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | Works with [Dire Wolf](https://github.com/wb2osz/direwolf), a software modem, over silent audio lines: 45 of 45 TCP transfers, 20 of them with a stock tncattach on one side. No radio tried yet |
 
 **`e220`** needs normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) sets this. It sends to everyone on channel 0, and logs the signal strength of each packet. Both sides need this version or later, since headers are shortened. Timing is for SF9/125 kHz.
 
