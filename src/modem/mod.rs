@@ -57,6 +57,8 @@ pub enum Event {
     Incomplete(usize),
     Damaged,
     PortClosed,
+    /// A broadcast, dropped for the sake of a TCP connection.
+    NotNow,
     /// Another station has our number.
     SameNumber(u8),
     TooLong,
@@ -78,6 +80,7 @@ impl fmt::Display for Event {
             Event::Incomplete(len) => write!(f, "rx: {len} bytes that are no whole packet"),
             Event::Damaged => write!(f, "rx: damaged, or the modem is not in Strict Mode"),
             Event::PortClosed => write!(f, "rx: dropped, port not open"),
+            Event::NotNow => write!(f, "tx: broadcast dropped, TCP is busy"),
             Event::SameNumber(n) => write!(f, "rx: another station has our number, {n}"),
             Event::TooLong => write!(f, "tx: too long"),
         }

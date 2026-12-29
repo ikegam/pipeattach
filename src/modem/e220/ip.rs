@@ -27,6 +27,10 @@ const MAX_RECENT: usize = 64;
 const ICMP: u8 = 1;
 const TCP: u8 = 6;
 const UDP: u8 = 17;
+/// TCP flags.
+const FIN: u8 = 1;
+const SYN: u8 = 2;
+const RST: u8 = 4;
 
 /// Cuts `packet` into radio packets of at most `max` bytes. None if that is
 /// too small, or the packet too long.
@@ -127,6 +131,22 @@ pub fn is_echo_request(packet: &[u8]) -> Option<bool> {
     }
 }
 
+pub fn is_tcp(packet: &[u8]) -> bool {
+    content(packet).is_some_and(|(p, _)| p == TCP)
+}
+
+/// Whether a TCP segment has nothing that has to be acknowledged.
+fn only_acknowledges(segment: &[u8]) -> bool {
+    let (Some(offset), Some(flags)) = (segment.get(12), segment.get(13)) else { return false };
+    segment.len() == (offset >> 4) as usize * 4 && flags & (SYN | FIN) == 0
+}
+
+/// Whether the other side may have something to say to `packet`.
+pub fn wants_answer(packet: &[u8]) -> bool {
+    let tcp = content(packet).is_some_and(|(p, data)| p == TCP && only_acknowledges(data));
+    !tcp && is_echo_request(packet) != Some(false)
+}
+
 /// Whether `packet` wants to begin a TCP connection.
 pub fn is_connect(packet: &[u8]) -> bool {
     content(packet).is_some_and(|(p, data)| p == TCP && data.get(13).is_some_and(|f| f & 0x12 == 2))
@@ -224,7 +244,7 @@ impl Repeats {
         let Some((TCP, data)) = content(packet) else { return false };
         let (Some(&key), Some(&flags)) = (data.first_chunk::<12>(), data.get(13)) else { return false };
         // Only an acknowledgement: if it got lost, the next one is needed.
-        if data.len() == (data[12] >> 4) as usize * 4 && flags & 7 == 0 {
+        if only_acknowledges(data) && flags & RST == 0 {
             return false;
         }
         self.recent.retain(|r| now_ms < r.3);
@@ -452,6 +472,18 @@ mod tests {
         assert_eq!(udp_packet((A, 1), (B, 2), &[0; MAX_PACKET - 27]), None);
         assert!(udp_packet((A, 1), (B, 2), &[0; MAX_PACKET - 28]).is_some());
         assert_eq!(datagram(&build(TCP, A, B, &[0; 20]).unwrap()), None);
+    }
+
+    #[test]
+    fn an_acknowledgement_gets_no_answer() {
+        let tcp = |flags: u8, size: usize| {
+            let mut d = vec![0; 20 + size];
+            (d[12], d[13]) = (0x50, flags);
+            wants_answer(&ip(TCP, 1, [10, 220, 0, 2], &d))
+        };
+        assert!(!tcp(0x10, 0) && !tcp(0x14, 0));
+        assert!(tcp(0x10, 1) && tcp(SYN, 0) && tcp(0x12, 0) && tcp(0x11, 0));
+        assert!(wants_answer(&udp(1, 2, 5000, 5000)));
     }
 
     /// Linux sends the first packet of a connection again after 1, 2, 3 and

@@ -43,6 +43,8 @@ const PAUSE_MS: u64 = 50;
 /// Besides its own time in the air, how long TCP has to wait with a packet
 /// before it may send it again.
 const REPEAT_MS: u64 = 1300;
+/// For how long after a TCP packet more of them are expected.
+const BUSY_MS: u64 = 5000;
 const IPV4: [u8; 4] = [0, 0, 8, 0];
 const IPV6: [u8; 4] = [0, 0, 0x86, 0xdd];
 
@@ -60,6 +62,8 @@ pub struct E220 {
     interface: Option<Interface>,
     shaper: Shaper,
     repeats: ip::Repeats,
+    /// Until when a TCP connection is taken to be busy.
+    tcp_until: u64,
     /// Pieces of IPv4 and IPv6.
     four: Assembler,
     six: sixlowpan::Assembler,
@@ -97,6 +101,7 @@ impl E220 {
             interface: None,
             shaper: Shaper::new(seed),
             repeats: Default::default(),
+            tcp_until: 0,
             four: Assembler::default(),
             six: Default::default(),
             id: seed,
@@ -128,6 +133,12 @@ impl E220 {
         (a[..3] == self.net()? && !matches!(a[3], 0 | 255)).then_some(a[3])
     }
 
+    /// Everyone hears everything. A computer that forwards packets, as Docker
+    /// makes it do, would send those between two others once more.
+    fn for_another(&self, packet: &[u8]) -> bool {
+        self.me().is_some() && self.station(packet, 16).is_some_and(|to| Some(to) != self.me())
+    }
+
     fn allowed(&self, packet: &[u8], incoming: bool) -> bool {
         let ports = self.interface.as_ref().and_then(|i| i.ports.as_ref());
         ports.is_none_or(|open| ip::allowed(packet, open, incoming))
@@ -151,11 +162,11 @@ impl E220 {
         self.out.push_back(Out { write, more: false });
     }
 
-    fn pieces(&mut self, to: u8, pieces: Option<Vec<Vec<u8>>>) {
+    fn pieces(&mut self, to: u8, wait_ms: u64, pieces: Option<Vec<Vec<u8>>>) {
         let Some(pieces) = pieces else { return self.note(Event::TooLong) };
         let last = pieces.len() - 1;
         for (i, piece) in pieces.iter().enumerate() {
-            let wait = if i == last { ANSWER_MS } else { 0 };
+            let wait = if i == last { wait_ms } else { 0 };
             self.out.push_back(Out { write: write(to as u16, piece, wait), more: i != last });
         }
     }
@@ -167,9 +178,10 @@ impl E220 {
         };
         let (Some(me), Some(net)) = (self.me(), self.net()) else { return };
         self.id = self.id.wrapping_add(1);
+        let wait = if ip::wants_answer(&packet) { ANSWER_MS } else { 0 };
         if ip::is_ipv6(&packet) {
             if self.shaper.knows_six(to) {
-                self.pieces(to, sixlowpan::split(&packet, me, to, self.id, MAX));
+                self.pieces(to, wait, sixlowpan::split(&packet, me, to, self.id, MAX));
             } else {
                 self.answer(ip::unreachable(&packet, false));
             }
@@ -178,11 +190,11 @@ impl E220 {
         let frame = [&IPV4[..], &packet].concat();
         let short = short::shorten(&frame, net).filter(|s| s.len() <= MAX);
         if let Some(short) = short {
-            self.put(write(TO_ALL, &short, ANSWER_MS));
+            self.put(write(TO_ALL, &short, wait));
         } else if self.shaper.knows_short(to) {
-            self.pieces(to, ip::split(&packet, me, self.id as u8, MAX));
+            self.pieces(to, wait, ip::split(&packet, me, self.id as u8, MAX));
         } else {
-            self.put(write(TO_ALL, &kiss::encode(&frame), ANSWER_MS));
+            self.put(write(TO_ALL, &kiss::encode(&frame), wait));
         }
     }
 
@@ -200,6 +212,9 @@ impl E220 {
 
     /// An IP packet that came whole.
     fn arrived(&mut self, now: u64, packet: Vec<u8>) -> Quiet {
+        if self.for_another(&packet) {
+            return Quiet { ms: PAUSE_MS, answer: false };
+        }
         let mine = self.station(&packet, 16) == self.me();
         let from = self.station(&packet, 12).filter(|from| Some(*from) != self.me());
         if !self.allowed(&packet, true) {
@@ -207,6 +222,9 @@ impl E220 {
             return Quiet { ms: PAUSE_MS, answer: mine };
         }
         if let (true, Some(from)) = (mine, from) {
+            if ip::is_tcp(&packet) {
+                self.tcp_until = now + BUSY_MS;
+            }
             self.shaper.incoming(now, from, &packet);
         }
         self.answer(Some(packet));
@@ -254,6 +272,8 @@ impl E220 {
             // Talking now would cost the rest.
             Piece::More => Quiet { ms: airtime_ms(MAX) + 200, answer: false },
             Piece::Useless => Quiet { ms: PAUSE_MS, answer: false },
+            // Another station's packet, as a whole KISS frame.
+            Piece::Other if self.for_another(&beginning(data)) => Quiet { ms: PAUSE_MS, answer: false },
             Piece::Other => {
                 kiss(data);
                 Quiet { ms: PAUSE_MS, answer: true }
@@ -302,9 +322,17 @@ impl Modem for E220 {
         let Some(to) = self.station(&packet, 16).filter(|to| own && Some(*to) != me) else {
             // To everyone, or to or from something behind a station.
             let to_all = packet.first().is_some_and(|b| b >> 4 == 4) && packet.get(19) == Some(&255);
+            // A modem that sends hears nothing, and a long packet is lost if
+            // one of its pieces is. A beacon can wait for the next one.
+            if to_all && now < self.tcp_until {
+                return self.note(Event::NotNow);
+            }
             let short = self.net().and_then(|net| short::shorten(frame, net)).filter(|s| s.len() <= MAX);
             return self.put(write(TO_ALL, short.as_deref().unwrap_or(&kiss), if to_all { 0 } else { ANSWER_MS }));
         };
+        if ip::is_tcp(&packet) {
+            self.tcp_until = now + BUSY_MS;
+        }
         // Longer than a normal answer takes, but a short packet that got lost,
         // such as the first of a connection, must be able to go out again soon.
         if self.repeats.check(now, airtime_ms(packet.len()) + REPEAT_MS, &packet) {
@@ -386,6 +414,22 @@ impl Modem for E220 {
     fn log(&mut self) -> Option<Event> {
         self.log.pop_front()
     }
+}
+
+/// The first bytes of the IP packet in a KISS frame, up to its addresses.
+fn beginning(data: &[u8]) -> Vec<u8> {
+    let Some(frame) = data.strip_prefix(&[0xc0, 0]) else { return vec![] };
+    let mut escape = false;
+    let bytes = frame.iter().filter_map(|&b| {
+        let was = core::mem::replace(&mut escape, b == 0xdb);
+        match (was, b) {
+            (_, 0xdb) => None,
+            (true, 0xdc) => Some(0xc0),
+            (true, 0xdd) => Some(0xdb),
+            _ => Some(b),
+        }
+    });
+    bytes.skip(IPV4.len()).take(40).collect()
 }
 
 fn dbm(byte: u8) -> i16 {
@@ -471,6 +515,47 @@ mod tests {
         data[6] = 1;
         let ip = sixlowpan::build(sixlowpan::UDP, sixlowpan::address(1), sixlowpan::address(2), &data).unwrap();
         [&IPV6[..], &ip].concat()
+    }
+
+    #[test]
+    fn beacons_give_way_to_tcp() {
+        let udp = ip::build(17, [10, 220, 0, 2], [10, 220, 0, 255], &[0, 9, 0, 9, 0, 8, 0, 0]).unwrap();
+        let beacon = [&IPV4[..], &udp].concat();
+        let mut m = station(2, None);
+        let goes = |m: &mut E220, now| {
+            m.send(now, &beacon, vec![1]);
+            m.next(now).is_some()
+        };
+        assert!(goes(&mut m, 0));
+        m.arrived(1000, ip::build(6, [10, 220, 0, 1], [10, 220, 0, 2], &[0; 20]).unwrap());
+        assert!(!goes(&mut m, 1000) && !goes(&mut m, 5999));
+        assert!(goes(&mut m, 6000));
+        // A connection between two others is no reason.
+        m.arrived(7000, ip::build(6, [10, 220, 0, 1], [10, 220, 0, 3], &[0; 20]).unwrap());
+        assert!(goes(&mut m, 7000));
+    }
+
+    #[test]
+    fn packets_between_two_others_are_left_alone() {
+        for to in [2, 3, 255] {
+            // .192 and .219 are escaped in KISS.
+            for from in [1, 192, 219] {
+                let packet = ip::build(6, [10, 220, 0, from], [10, 220, 0, to], &[0; 20]).unwrap();
+                let frame = kiss::encode(&[&IPV4[..], &packet].concat());
+                let mut p = [&[frame.len() as u8 + 4, 0, 0][..], &frame, &[0xd0]].concat();
+                p.push(p.iter().fold(0, |x, b| x ^ b));
+                let (_, got) = feed(&mut station(2, None), 0, &p);
+                assert_eq!(got == frame, to != 3, "{from} to {to}");
+                assert_eq!(got.is_empty(), to == 3);
+            }
+        }
+        // And without its headers, or in pieces.
+        let packet = ip::build(17, [10, 220, 0, 1], [10, 220, 0, 3], &[0, 9, 0, 9, 0, 8, 0, 0]).unwrap();
+        for (n, frames) in [(2, 0), (3, 1)] {
+            let mut m = station(n, None);
+            m.arrived(0, packet.clone());
+            assert_eq!(m.frames.len(), frames);
+        }
     }
 
     /// It may have to wait for the answer to an earlier packet first.

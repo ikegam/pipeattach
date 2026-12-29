@@ -15,7 +15,7 @@ The same source files are meant to serve Linux and firmware, without a fork or a
 
 The same library also runs in a browser, as WebAssembly: the [web app](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem from a phone with it. A page has no IP stack for this, so the app brings a small one, for UDP and ping only.
 
-**88% of the Linux program's code also goes into firmware and the web app as it is**: 1825 of 2081 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which the others bring their own code.
+**88% of the Linux program's code also goes into firmware and the web app as it is**: 1875 of 2131 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's serial port and TUN interface, for which the others bring their own code.
 
 ## Supported modems
 
@@ -98,7 +98,7 @@ pipeattach = { git = "https://github.com/ikegam/pipeattach" }
 
 Outside Linux, cargo builds only the library, with tncattach's `KISS.c`, so it needs a C compiler for the target: set `CC_<target>` if cargo doesn't find it, and `CFLAGS_<target>=-mabi=ilp32f` for an ESP32-P4. You bring the serial port, a clock in ms, an IP stack and an allocator. The loop is at the top of [`lib.rs`](src/lib.rs): `next` gives bytes to write, `receive` takes what was read, `send` and `take` are for IP packets, and `wake` says how long to sleep. `KISS.c` writes to file descriptors; [`build.rs`](build.rs) gives its `write` another name, and [`kiss.rs`](src/kiss.rs) collects the bytes.
 
-The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. On the Tab5 (ESP32-P4) it has sent UDP beacons through an E220, which a PC and the web app received. Ping and TCP haven't been tried there yet. The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
+The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. On the Tab5 (ESP32-P4) it has sent UDP beacons through an E220, which a PC and the web app received. A PC has pinged it (4 of 6 answered, 0.86 s at best) and sent it 600 bytes over TCP (4 of 5 arrived, 19 to 37 s), before both sides had the last two fixes below. The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
 
 ## What had to be adjusted
 
@@ -106,11 +106,13 @@ Each of these was seen on the E220 before anything was added.
 
 | What went wrong | What was added |
 |---|---|
-| Linux resends TCP after 1 s, but a round trip takes 1.4 s. Resends and answers collided | After a write, wait for an answer, at most 2.4 s. Broadcasts don't wait |
+| Linux resends TCP after 1 s, but a round trip takes 1.4 s. Resends and answers collided | After a write, wait for an answer, at most 2.4 s. Broadcasts, bare TCP acknowledgements and ping replies don't wait, since nothing comes back |
 | IP and UDP headers and the KISS frame made a 13-byte message 48 bytes long | Between two addresses of one /24, what the other side can work out is left out: 22 bytes, and 0.36 s on air instead of 0.50 s (calculated). See [`short.rs`](src/modem/e220/short.rs) |
 | mDNS kept the channel busy | Multicast is dropped |
 | The signal strength byte was taken for an answer, so two packets ran together | Packets are read by their size |
 | When the first packet of a TCP connection got lost, dropping early resends made connecting take 6.3 s | What counts as early depends on the packet's length, and counts from when it was written: 3.5 s |
+| A modem that sends can't hear. While the other side sent a beacon every 2 s, 600 bytes over TCP arrived in 2 of 6 runs | Broadcasts are dropped for 5 s after each TCP packet from or to this station: 6 of 6, in 11 to 15 s |
+| A computer that forwards packets (Docker turns that on) sent those between two others once more | Only packets to this station or to everyone go to the computer |
 | With `BindsTo=` on the device, the service stayed stuck after the modem was unplugged and plugged in again | `ExecCondition=` ends it quietly without a device, and the device starts it |
 
 Measured with two E220 in one room, SF9/125 kHz:
@@ -119,12 +121,13 @@ Measured with two E220 in one room, SF9/125 kHz:
 |---|---|---|
 | No adjustments, IPv4 | 1.67 s | 53.5 s, with 984 bytes resent |
 | Only waiting and dropping multicast, IPv4 | | 35.8 s, 39.0 s |
-| Present version, IPv4 | 0.86 s | 9.9 s, 10.9 s |
-| Present version, IPv6 | 0.87 s | 9.4 s, 13.8 s |
+| Before the last fixes, IPv4 | 0.86 s | 9.9 s, 10.9 s |
+| Before the last fixes, IPv6 | 0.87 s | 9.4 s, 13.8 s |
+| Not waiting where nothing comes back, IPv4, 6 runs on another day | 0.87 s | 11.0 to 11.5 s (12.6 to 21.4 s without it) |
 
-These are single runs, not averages, and the first two rows include a short answer. The program was the same on both sides, on aarch64 and x86_64.
+Except for the last row, these are single runs, not averages, and the first two rows include a short answer. The program was the same on both sides, on aarch64 and x86_64.
 
-What still goes wrong: a modem that sends can't hear. While the other side sent a beacon every 2 s, TCP over IPv4 delivered nothing in 35 s. The experiments are in [lora-e220](https://github.com/ikegam/lora-e220) (Japanese).
+What still goes wrong: a beacon from a third station can still collide with TCP, and a program isn't told that its broadcast was dropped; only the log says so. The experiments are in [lora-e220](https://github.com/ikegam/lora-e220) (Japanese).
 
 ## License
 
