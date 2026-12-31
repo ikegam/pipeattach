@@ -15,14 +15,14 @@ The same source files are meant to serve Linux and firmware, without a fork or a
 
 The same library also runs in a browser, as WebAssembly: the [web app](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem from a phone with it. A page has no IP stack for this, so the app brings a small one, for UDP and ping only.
 
-**87% of the Linux program's code also goes into firmware and the web app as it is**: 2112 of 2427 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's ways to the modem and its TUN interface, for which the others bring their own code.
+**87% of the Linux program's code also goes into firmware and the web app as it is**: 2113 of 2428 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's ways to the modem and its TUN interface, for which the others bring their own code.
 
 ## Supported modems
 
 | `--modem` | Modem | Status |
 |---|---|---|
 | `e220` | Ebyte E220-900T22S(JP), LoRa, firmware 2.0 | Works on air. Experimental |
-| `ieee802154` | ESP32-C6 on USB with the firmware in [`firmware/ieee802154/`](firmware/ieee802154), IEEE 802.15.4 | Works on air, in one room. `ping` in 13 ms, TCP at 95 to 112 kbit/s, IPv4 and IPv6 |
+| `ieee802154` | ESP32-C6 on USB with the firmware in [`firmware/ieee802154/`](firmware/ieee802154), IEEE 802.15.4 | Works on air, indoors. Between two PCs `ping` in 13 ms and TCP at 96 to 112 kbit/s; from a PC to an ESP32-P4 44 ms and 104 to 110 kbit/s. IPv4 and IPv6 |
 | `modem73` | [MODEM73](https://github.com/RFnexus/modem73), a software modem for sound (OFDM) | Works. From a loudspeaker to a microphone, `ping` was answered 4 of 4 times; TCP was tried over a silent line only: 4 of 4 |
 | `direwolf` | [Dire Wolf](https://github.com/wb2osz/direwolf), a software modem for packet radio | Works over silent audio lines: 45 of 45 TCP transfers, 20 of them with a stock tncattach on one side. From a loudspeaker to a microphone nothing was decoded. No radio tried yet |
 | `bluetooth` | Bluetooth's serial port (RFCOMM) between two paired computers | `ping` in 40 ms, IPv4 and IPv6; 1 MB through ssh in 23 to 25 s, 3 of 3. Comes back by itself after a crash |
@@ -124,7 +124,11 @@ pipeattach = { git = "https://github.com/ikegam/pipeattach" }
 
 Outside Linux, cargo builds only the library, with tncattach's `KISS.c`, so it needs a C compiler for the target: set `CC_<target>` if cargo doesn't find it, and `CFLAGS_<target>=-mabi=ilp32f` for an ESP32-P4. You bring the serial port, a clock in ms, an IP stack and an allocator. The loop is at the top of [`lib.rs`](src/lib.rs): `next` gives bytes to write, `receive` takes what was read, `send` and `take` are for IP packets, and `wake` says how long to sleep. `KISS.c` writes to file descriptors; [`build.rs`](build.rs) gives its `write` another name, and [`kiss.rs`](src/kiss.rs) collects the bytes.
 
-The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. On the Tab5 (ESP32-P4) it has sent UDP beacons through an E220, which a PC and the web app received. A PC has pinged it (4 of 6 answered, 0.86 s at best) and sent it 600 bytes over TCP (4 of 5 arrived, 19 to 37 s), before both sides had the last two fixes below. The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
+The [M5Stack Tab5 app](https://github.com/ikegam/mym5stack/blob/lora-range/boards/tab5/src/bin/lora0.rs) puts it under ESP-IDF's lwIP. On the Tab5 (ESP32-P4) it has sent UDP beacons through an E220, which a PC and the web app received. A PC has pinged it (4 of 6 answered, 0.86 s at best) and sent it 600 bytes over TCP (4 of 5 arrived, 19 to 37 s), before both sides had the last two fixes below. With an ESP32-C6 on its USB port instead, over IEEE 802.15.4, all of 30 pings were answered in 44 ms on average, and 50 kB over TCP arrived at 104 to 110 kbit/s in 4 of 4 runs, IPv4 and IPv6. The app finds out by the USB IDs which modem it has.
+
+With lwIP from ESP-IDF, give the interface a link-local address too: without one, ESP-IDF drops all IPv6 without a word.
+
+The library also compiles for `riscv32imafc-unknown-none-elf`. On a small one, lower `Link::keep`.
 
 ## What had to be adjusted
 
@@ -142,6 +146,14 @@ Each of these was seen on the E220 before anything was added.
 | A modem that sends can't hear. While the other side sent a beacon every 2 s, 600 bytes over TCP arrived in 2 of 6 runs | Broadcasts are dropped for 5 s after each TCP packet from or to this station: 6 of 6, in 11 to 15 s |
 | A computer that forwards packets (Docker turns that on) sent those between two others once more | Only packets to this station or to everyone go to the computer |
 | With `BindsTo=` on the device, the service stayed stuck after the modem was unplugged and plugged in again | `ExecCondition=` ends it quietly without a device, and the device starts it |
+
+And these on the ESP32-C6, with IEEE 802.15.4:
+
+| What went wrong | What was added |
+|---|---|
+| ESP-IDF's USB driver silently drops what doesn't fit its buffer. None of 25 pings of 1232 bytes were answered, and TCP ran at 5 to 18 kbit/s | The firmware reports each frame it has sent, and pipeattach waits for that: 40 of 40, and 96 to 112 kbit/s |
+| If data came while the C6 was starting, the USB driver hung as it was installed, since the boot ROM had left its interrupt on | The firmware turns that off first: 3 of 3 restarts under data worked |
+| A question sent while the C6 was starting could get lost | pipeattach asks again every 0.5 s until the modem answers |
 
 Measured with two E220 in one room, SF9/125 kHz:
 
