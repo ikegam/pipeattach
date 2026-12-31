@@ -166,6 +166,26 @@ fn to_computer() {
     }
 }
 
+/// If the computer sent something while the chip was starting, ESP-IDF's driver
+/// hangs as it is installed: the boot ROM left the interrupt for it on. So that is
+/// turned off, and what came is thrown away.
+unsafe fn clear_usb() {
+    const DATA: *mut u32 = 0x6000_F000 as _;
+    const STATUS: *mut u32 = 0x6000_F004 as _;
+    const AVAILABLE: u32 = 1 << 2;
+    const ENABLE: *mut u32 = 0x6000_F010 as _;
+    const CLEAR: *mut u32 = 0x6000_F014 as _;
+    const RECEIVED: u32 = 1 << 2;
+    ENABLE.write_volatile(0);
+    for _ in 0..64 {
+        if STATUS.read_volatile() & AVAILABLE == 0 {
+            break;
+        }
+        DATA.read_volatile();
+    }
+    CLEAR.write_volatile(RECEIVED);
+}
+
 fn main() {
     link_patches();
     UP.store(queue(48, size_of::<Frame>()), Ordering::Relaxed);
@@ -177,6 +197,7 @@ fn main() {
             gpio_set_direction(pin, gpio_mode_t_GPIO_MODE_OUTPUT);
             gpio_set_level(pin, 0);
         }
+        clear_usb();
         let mut usb = usb_serial_jtag_driver_config_t { tx_buffer_size: 4096, rx_buffer_size: 8192 };
         esp!(usb_serial_jtag_driver_install(&mut usb)).unwrap();
         esp!(esp_ieee802154_enable()).unwrap();

@@ -111,8 +111,10 @@ impl Ieee802154 {
             if (*rssi as i8) < 0 {
                 self.note(Event::SameNumber(me));
             } else if to == from {
-                self.ready = true;
-                self.note(Event::Attached);
+                // It may have been asked more than once.
+                if !core::mem::replace(&mut self.ready, true) {
+                    self.note(Event::Attached);
+                }
             } else {
                 self.failed |= *rssi != 0;
                 if self.writing == Some(head[2]) {
