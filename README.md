@@ -15,19 +15,29 @@ The same source files are meant to serve Linux and firmware, without a fork or a
 
 The same library also runs in a browser, as WebAssembly: the [web app](https://ikegam.github.io/lora-e220/web/) of lora-e220 drives the modem from a phone with it. A page has no IP stack for this, so the app brings a small one, for UDP and ping only.
 
-**86% of the Linux program's code also goes into firmware and the web app as it is**: 1911 of 2226 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's ways to the modem and its TUN interface, for which the others bring their own code.
+**87% of the Linux program's code also goes into firmware and the web app as it is**: 2112 of 2427 lines, without blank lines, comments and tests (`ruby test/reuse.rb`). That is the library and tncattach's `KISS.c`. The rest is Linux's ways to the modem and its TUN interface, for which the others bring their own code.
 
 ## Supported modems
 
 | `--modem` | Modem | Status |
 |---|---|---|
 | `e220` | Ebyte E220-900T22S(JP), LoRa, firmware 2.0 | Works on air. Experimental |
+| `ieee802154` | ESP32-C6 on USB with the firmware in [`firmware/ieee802154/`](firmware/ieee802154), IEEE 802.15.4 | Works on air, in one room. `ping` in 13 ms, TCP at 95 to 112 kbit/s, IPv4 and IPv6 |
 | `modem73` | [MODEM73](https://github.com/RFnexus/modem73), a software modem for sound (OFDM) | Works. From a loudspeaker to a microphone, `ping` was answered 4 of 4 times; TCP was tried over a silent line only: 4 of 4 |
 | `direwolf` | [Dire Wolf](https://github.com/wb2osz/direwolf), a software modem for packet radio | Works over silent audio lines: 45 of 45 TCP transfers, 20 of them with a stock tncattach on one side. From a loudspeaker to a microphone nothing was decoded. No radio tried yet |
 | `bluetooth` | Bluetooth's serial port (RFCOMM) between two paired computers | `ping` in 40 ms, IPv4 and IPv6; 1 MB through ssh in 23 to 25 s, 3 of 3. Comes back by itself after a crash |
 | `kiss` (default) | Any modem that speaks KISS, or a stock tncattach on the other side | `direwolf` and `bluetooth` are the same as this, since nothing more was needed |
 
 **`e220`** needs normal mode, fixed addressing, and Strict Mode with size, destination, RSSI and checksum. `e220 config --standard` from [lora-e220](https://github.com/ikegam/lora-e220) sets this. It sends to everyone on channel 0, and logs the signal strength of each packet. Both sides need this version or later, since headers are shortened. Timing is for SF9/125 kHz.
+
+**`ieee802154`** sends IPv6 as 6LoWPAN (RFC 4944, RFC 6282) in ordinary 802.15.4 frames, with `fd0a:dc00:e154::/64` as context 0. There is no standard for IPv4, so whole IPv4 packets go into the same fragments. Station N has the address NET.N in a /24 and `fd0a:dc00:e154::ff:fe00:N`, with N in hexadecimal. Set the MTU to 1280. There is no encryption. The firmware joins USB and ESP-IDF's radio driver, and uses this library for KISS. The channel (25), the power (8 dBm) and the antenna pins of a Seeed XIAO are constants in its `main.rs`. It is not a Thread or Zigbee device. To build it, set up Rust for ESP-IDF with `espup`, then:
+
+```sh
+cd firmware/ieee802154
+. ~/export-esp.sh
+export CC_riscv32imac_esp_espidf=$(ls ~/.espressif/tools/riscv32-esp-elf/*/riscv32-esp-elf/bin/riscv32-esp-elf-gcc | tail -1)
+cargo run --release
+```
 
 The kind of modem is not detected, since the USB chip doesn't name the modem behind it. If the modem doesn't answer as an E220 at the start, a warning is logged.
 

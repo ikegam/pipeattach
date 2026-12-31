@@ -1,0 +1,22 @@
+[package]
+name = "ieee802154"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Makes an ESP32-C6 on USB an IEEE 802.15.4 modem that speaks KISS"
+
+[[bin]]
+name = "ieee802154"
+harness = false
+
+[profile.release]
+opt-level = "s"
+
+[dependencies]
+esp-idf-svc = "0.53"
+pipeattach = { path = "../.." }
+
+[build-dependencies]
+embuild = "0.33"
+
+[workspace]

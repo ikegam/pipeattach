@@ -6,12 +6,13 @@ use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use core::fmt;
 
 mod e220;
+mod ieee802154;
 mod modem73;
 
 /// See [`Modem::keep`].
 const KEEP: usize = 64;
 
-pub const NAMES: &str = "kiss|e220|direwolf|modem73|bluetooth";
+pub const NAMES: &str = "kiss|e220|direwolf|modem73|bluetooth|ieee802154";
 
 pub fn find(name: &str, seed: u16) -> Option<Box<dyn Modem>> {
     match name {
@@ -19,6 +20,7 @@ pub fn find(name: &str, seed: u16) -> Option<Box<dyn Modem>> {
         // itself, and Bluetooth's RFCOMM loses nothing.
         "kiss" | "direwolf" | "bluetooth" => Some(Box::<Kiss>::default()),
         "modem73" => Some(Box::<modem73::Modem73>::default()),
+        "ieee802154" => Some(Box::new(ieee802154::Ieee802154::new(seed))),
         "e220" => Some(Box::new(e220::E220::new(seed))),
         _ => None,
     }
@@ -53,6 +55,8 @@ pub struct Quiet {
 pub enum Event {
     /// The modem is the right one. The noise on the channel, in dBm.
     Ready(i16),
+    /// The 802.15.4 modem has taken our address.
+    Attached,
     NoAnswer,
     /// How long the data was, how strong in dBm unless too close to measure,
     /// and the start of it, enough for IP and what is right above it.
@@ -63,6 +67,8 @@ pub enum Event {
     PortClosed,
     /// A broadcast, dropped for the sake of a TCP connection.
     NotNow,
+    /// This station didn't acknowledge a part of a packet.
+    NotTaken(u8),
     /// Another station has our number.
     SameNumber(u8),
     TooLong,
@@ -72,6 +78,7 @@ impl fmt::Display for Event {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Event::Ready(noise) => write!(f, "modem: E220 in Strict Mode, noise {noise} dBm"),
+            Event::Attached => write!(f, "modem: IEEE 802.15.4, ready"),
             Event::NoAnswer => write!(f, "modem: no answer. Is it the right --modem, with the right settings?"),
             Event::Received { len, rssi, start } => {
                 write!(f, "rx: {len} bytes, ")?;
@@ -85,6 +92,7 @@ impl fmt::Display for Event {
             Event::Damaged => write!(f, "rx: damaged, or the modem is not in Strict Mode"),
             Event::PortClosed => write!(f, "rx: dropped, port not open"),
             Event::NotNow => write!(f, "tx: broadcast dropped, TCP is busy"),
+            Event::NotTaken(n) => write!(f, "tx: not acknowledged by station {n}"),
             Event::SameNumber(n) => write!(f, "rx: another station has our number, {n}"),
             Event::TooLong => write!(f, "tx: too long"),
         }

@@ -18,7 +18,7 @@ pub(super) mod ip;
 mod ping;
 mod shape;
 mod short;
-mod sixlowpan;
+pub mod sixlowpan;
 
 use super::{Event, KEEP, Interface, Modem, Quiet, Write};
 use crate::kiss;

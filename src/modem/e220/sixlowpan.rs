@@ -11,7 +11,8 @@
 //! ```
 //!
 //! The first two and the last field take the place of the IEEE 802.15.4 frame,
-//! so this doesn't talk to other 6LoWPAN radios.
+//! so this doesn't talk to other 6LoWPAN radios. Real 802.15.4 frames are in
+//! ieee802154.rs, which uses the rest of this too, with its own prefix.
 
 use alloc::vec::Vec;
 
@@ -27,6 +28,9 @@ pub const MTU: usize = 1280;
 pub const PREFIX: [u8; 8] = [0xFD, 0x0A, 0xDC, 0, 0xE2, 0x20, 0, 0];
 const LINK_LOCAL: [u8; 8] = [0xFE, 0x80, 0, 0, 0, 0, 0, 0];
 const HEADER: usize = 40;
+/// Says that a whole IPv4 packet follows. The RFCs have none for it; this one is
+/// not taken.
+const IPV4: u8 = 0x44;
 
 pub const TCP: u8 = 6;
 pub const UDP: u8 = 17;
@@ -186,8 +190,8 @@ pub fn clear_flow_label(packet: &mut [u8]) {
 
 /// The two mode bits of an address and the bytes it needs: elided if it is that
 /// of `station`, else its last 2 or 8 bytes, else all.
-fn squeeze(a: &Address, station: u8, out: &mut Vec<u8>) -> u8 {
-    let context = if a[..8] == PREFIX {
+fn squeeze(a: &Address, station: u8, prefix: [u8; 8], out: &mut Vec<u8>) -> u8 {
+    let context = if a[..8] == prefix {
         4
     } else if a[..8] == LINK_LOCAL {
         0
@@ -227,7 +231,7 @@ fn squeeze_multicast(a: &Address, out: &mut Vec<u8>) -> u8 {
 
 /// The compressed headers of `packet` on its way between two stations, and how
 /// many bytes of it they stand for.
-fn compress(packet: &[u8], from: u8, to: u8) -> Option<(Vec<u8>, usize)> {
+fn compress(packet: &[u8], from: u8, to: u8, prefix: [u8; 8]) -> Option<(Vec<u8>, usize)> {
     let p = Ipv6::parse(packet)?;
     // Version, traffic class (DSCP, ECN), flow label.
     let class = packet[0] << 4 | packet[1] >> 4;
@@ -264,11 +268,11 @@ fn compress(packet: &[u8], from: u8, to: u8) -> Option<(Vec<u8>, usize)> {
             0
         }
     };
-    let source = if p.source == [0; 16] { 4 } else { squeeze(&p.source, from, &mut out) };
+    let source = if p.source == [0; 16] { 4 } else { squeeze(&p.source, from, prefix, &mut out) };
     let destination = if p.destination[0] == 0xFF {
         8 | squeeze_multicast(&p.destination, &mut out)
     } else {
-        squeeze(&p.destination, to, &mut out)
+        squeeze(&p.destination, to, prefix, &mut out)
     };
     out[0] = 0b011 << 5 | traffic << 3 | (udp.is_some() as u8) << 2 | hops;
     out[1] = source << 4 | destination;
@@ -297,8 +301,8 @@ impl<'a> Bytes<'a> {
         self.take::<1>().map(|[b]| b)
     }
 
-    fn address(&mut self, mode: u8, station: u8) -> Option<Address> {
-        let prefix = if mode & 4 != 0 { PREFIX } else { LINK_LOCAL };
+    fn address(&mut self, mode: u8, station: u8, prefix: [u8; 8]) -> Option<Address> {
+        let prefix = if mode & 4 != 0 { prefix } else { LINK_LOCAL };
         Some(match mode & 3 {
             0 => self.take()?,
             1 => with(prefix, self.take()?),
@@ -332,10 +336,10 @@ impl<'a> Bytes<'a> {
 
 /// The beginning of the IPv6 packet, or all of it if `size` is None. `size` is
 /// its whole length.
-fn decompress(b: &[u8], from: u8, to: u8, size: Option<usize>) -> Option<Vec<u8>> {
+fn decompress(b: &[u8], from: u8, to: u8, size: Option<usize>, prefix: [u8; 8]) -> Option<Vec<u8>> {
     let mut b = Bytes(b);
     let first = b.byte()?;
-    if first == 0x41 {
+    if matches!(first, 0x41 | IPV4) {
         return Some(b.0.to_vec());
     }
     let second = b.byte()?;
@@ -365,12 +369,12 @@ fn decompress(b: &[u8], from: u8, to: u8, size: Option<usize>) -> Option<Vec<u8>
     };
     let source = match second >> 4 & 7 {
         4 => [0; 16],
-        mode => b.address(mode, from)?,
+        mode => b.address(mode, from, prefix)?,
     };
     let destination = match second & 15 {
         4 => return None,
         mode @ 8.. => b.multicast(mode & 7)?,
-        mode => b.address(mode, to)?,
+        mode => b.address(mode, to, prefix)?,
     };
     let mut udp = None;
     if next.is_none() {
@@ -421,11 +425,11 @@ fn decompress(b: &[u8], from: u8, to: u8, size: Option<usize>) -> Option<Vec<u8>
     (p.len() <= size).then_some(p)
 }
 
-fn frame(from: u8, parts: &[&[u8]]) -> Vec<u8> {
-    let mut b = Vec::with_capacity(OVERHEAD + parts.iter().map(|p| p.len()).sum::<usize>());
+fn frame(from: u8, body: &[u8]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(OVERHEAD + body.len());
     b.extend(HEAD);
     b.push(from);
-    parts.iter().for_each(|p| b.extend(*p));
+    b.extend(body);
     b.extend(crc16(&b).to_be_bytes());
     b
 }
@@ -433,11 +437,21 @@ fn frame(from: u8, parts: &[&[u8]]) -> Vec<u8> {
 /// `packet` as radio packets of at most `max` bytes. `tag` has to change from
 /// one packet to the next. None if it isn't IPv6, or too long.
 pub fn split(packet: &[u8], from: u8, to: u8, tag: u16, max: usize) -> Option<Vec<Vec<u8>>> {
-    let (header, done) = compress(packet, from, to)?;
-    let room = max.checked_sub(OVERHEAD)?;
+    Ipv6::parse(packet)?;
+    let bodies = bodies(packet, from, to, tag, max.checked_sub(OVERHEAD)?, PREFIX)?;
+    Some(bodies.iter().map(|b| frame(from, b)).collect())
+}
+
+/// `packet`, IPv6 or IPv4, as 6LoWPAN of at most `room` bytes each, for a radio
+/// that brings its own frame. `prefix` is context 0.
+pub fn bodies(packet: &[u8], from: u8, to: u8, tag: u16, room: usize, prefix: [u8; 8]) -> Option<Vec<Vec<u8>>> {
+    let (header, done) = match packet.first()? >> 4 {
+        4 => (alloc::vec![IPV4], 0),
+        _ => compress(packet, from, to, prefix)?,
+    };
     let mut rest = &packet[done..];
     if header.len() + rest.len() <= room {
-        return Some(alloc::vec![frame(from, &[&header, rest])]);
+        return Some(alloc::vec![[&header, rest].concat()]);
     }
     if packet.len() > MTU {
         return None;
@@ -451,12 +465,12 @@ pub fn split(packet: &[u8], from: u8, to: u8, tag: u16, max: usize) -> Option<Ve
         return None;
     }
     let (data, after) = rest.split_at(first.min(rest.len()));
-    let mut out = alloc::vec![frame(from, &[&[0b11000 << 3 | hi, lo, t, u], &header, data])];
+    let mut out = alloc::vec![[&[0b11000 << 3 | hi, lo, t, u], &header[..], data].concat()];
     rest = after;
     while !rest.is_empty() {
         let at = ((packet.len() - rest.len()) / 8) as u8;
         let (data, after) = rest.split_at(later.min(rest.len()));
-        out.push(frame(from, &[&[0b11100 << 3 | hi, lo, t, u, at], data]));
+        out.push([&[0b11100 << 3 | hi, lo, t, u, at], data].concat());
         rest = after;
     }
     Some(out)
@@ -482,10 +496,17 @@ impl Assembler {
     /// `me` is the station that `b` was sent to.
     pub fn feed(&mut self, b: &[u8], me: u8) -> Piece {
         let Some(from) = sender(b) else { return Piece::Other };
-        let body = &b[3..b.len() - 2];
-        let whole = |packet: Vec<u8>| match Ipv6::parse(&packet) {
-            Some(_) => Piece::Done { from, packet },
-            None => Piece::Useless,
+        self.body(&b[3..b.len() - 2], from, me, PREFIX)
+    }
+
+    /// The same for one of [`bodies`].
+    pub fn body(&mut self, body: &[u8], from: u8, me: u8, prefix: [u8; 8]) -> Piece {
+        let whole = |packet: Vec<u8>| {
+            let four = packet.len() >= 20 && packet[0] >> 4 == 4 && packet[2..4] == (packet.len() as u16).to_be_bytes();
+            match four || Ipv6::parse(&packet).is_some() {
+                true => Piece::Done { from, packet },
+                false => Piece::Useless,
+            }
         };
         let (first, rest) = match *body {
             [a, b, t, u, ref rest @ ..] if a >> 3 == 0b11000 => {
@@ -502,10 +523,10 @@ impl Assembler {
                 }
                 (false, rest)
             }
-            _ => return decompress(body, from, me, None).map_or(Piece::Useless, whole),
+            _ => return decompress(body, from, me, None, prefix).map_or(Piece::Useless, whole),
         };
         if first {
-            match decompress(rest, from, me, Some(self.size)) {
+            match decompress(rest, from, me, Some(self.size), prefix) {
                 Some(p) if self.size <= MTU => self.data = p,
                 _ => return Piece::Useless,
             }
@@ -608,14 +629,14 @@ mod tests {
     fn from_other_programs() {
         let p = udp(40000, 5683, 3);
         // Uncompressed, and without the UDP checksum.
-        let raw = frame(1, &[&[0x41], &p]);
-        let none = frame(1, &[&[0x7E, 0x77, 0xF4], &p[40..44], &p[48..]]);
+        let raw = frame(1, &[&[0x41][..], &p].concat());
+        let none = frame(1, &[&[0x7E, 0x77, 0xF4], &p[40..44], &p[48..]].concat());
         for b in [raw, none] {
             assert_eq!(Assembler::default().feed(&b, 3), Piece::Done { from: 1, packet: p.clone() });
         }
         // Another context, a reserved mode, another next header, nothing.
         for b in [&[0x7E, 0xF7, 1, 0xF0, 0, 0, 0, 0, 0, 0][..], &[0x7A, 0x74, 6, 0, 0], &[0x7E, 0x77, 0xE0, 0, 0], &[0]] {
-            assert_eq!(Assembler::default().feed(&frame(1, &[b]), 3), Piece::Useless);
+            assert_eq!(Assembler::default().feed(&frame(1, b), 3), Piece::Useless);
         }
     }
 
@@ -640,7 +661,7 @@ mod tests {
         for len in 0..4000 {
             let junk: Vec<u8> = (0..len % 60).map(|_| { n = n.wrapping_mul(1664525).wrapping_add(1013904223); (n >> 24) as u8 }).collect();
             for start in [&[][..], &[0x7E], &[0x60], &[0xC4, 0], &[0xC0, 45, 0, 7], &[0xE1, 0xF4, 0, 7, 28]] {
-                a.feed(&frame(1, &[start, &junk]), 3);
+                a.feed(&frame(1, &[start, &junk].concat()), 3);
             }
         }
     }
