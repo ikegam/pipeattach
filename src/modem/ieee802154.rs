@@ -27,7 +27,10 @@ const CONTROL: u16 = 0x8841;
 const ACKNOWLEDGE: u16 = 0x20;
 /// Longer than the modem tries to send one frame.
 const FRAME_MS: u64 = 200;
-const START_MS: u64 = 1000;
+/// The modem is asked this often until it answers. It may still be starting.
+const START_MS: u64 = 500;
+/// Then there is a warning.
+const ASKED: u8 = 4;
 /// One line in the log for all packets of this time.
 const LOG_MS: u64 = 1000;
 
@@ -41,7 +44,7 @@ struct Neighbour {
 pub struct Ieee802154 {
     me: Option<u8>,
     ready: bool,
-    asked: bool,
+    asked: u8,
     number: u8,
     tag: u16,
     out: Option<Write>,
@@ -62,7 +65,7 @@ impl Ieee802154 {
         Self {
             me: None,
             ready: false,
-            asked: false,
+            asked: 0,
             number: seed as u8,
             tag: seed,
             out: None,
@@ -182,25 +185,24 @@ impl Modem for Ieee802154 {
         self.out = Some(Write { bytes, busy_ms: 0, wait_ms });
     }
     fn idle(&self) -> bool {
-        self.asked && self.out.is_none()
+        (self.ready || self.me.is_none()) && self.out.is_none()
     }
     fn next(&mut self, _: u64) -> Option<Write> {
-        if let (false, Some(me)) = (self.asked, self.me) {
-            self.asked = true;
+        if let (false, Some(me)) = (self.ready, self.me) {
+            self.asked = self.asked.saturating_add(1);
+            if self.asked == ASKED + 1 {
+                self.note(Event::NoAnswer);
+            }
             // Sets the modem's address, and comes back.
             let bytes = kiss::encode(&self.frame(me, me as u16, &[]));
             return Some(Write { bytes, busy_ms: 0, wait_ms: START_MS });
-        }
-        if !self.ready {
-            self.ready = true;
-            self.note(Event::NoAnswer);
         }
         let write = self.out.take()?;
         (self.writing, self.failed) = (Some(self.number), false);
         Some(write)
     }
     fn wake(&self) -> Option<u64> {
-        (!self.ready || self.out.is_some()).then_some(0)
+        (!self.ready && self.me.is_some() || self.out.is_some()).then_some(0)
     }
     fn receive(&mut self, now: u64, bytes: &[u8], _: &mut dyn FnMut(&[u8])) -> Option<Quiet> {
         let (mut frames, starting, writing) = (Vec::new(), !self.ready, self.writing.is_some());
@@ -322,10 +324,17 @@ mod tests {
     fn without_an_answer_there_is_a_warning() {
         let mut link = Link::new("ieee802154", 0).unwrap();
         link.interface(Interface { address: [10, 222, 0, 1], ipv6: false, ports: None });
-        link.next(0).unwrap();
-        link.sent(0);
-        assert!(link.next(START_MS - 1).is_none() && link.log().is_none());
-        link.next(START_MS);
+        let mut ask = Vec::new();
+        for i in 0..=ASKED as u64 {
+            assert!(link.log().is_none() && !link.idle());
+            assert!(i == 0 || link.next(i * START_MS - 1).is_none());
+            ask = link.next(i * START_MS).unwrap();
+            link.sent(i * START_MS);
+        }
         assert_eq!(link.log(), Some(Event::NoAnswer));
+        // It is asked on, and may still come.
+        link.receive(9000, &reports(&ask, 0).concat(), &mut |_| {});
+        assert_eq!(link.log(), Some(Event::Attached));
+        assert!(link.idle() && link.next(9000).is_none());
     }
 }
